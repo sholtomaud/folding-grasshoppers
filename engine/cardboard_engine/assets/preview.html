@@ -43,6 +43,15 @@
   .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
            text-align: center; color: var(--muted); padding: 30px; line-height: 1.5; }
   .empty b { color: var(--text); display: block; font-size: 15px; margin-bottom: 6px; }
+  #concepts { display: none; gap: 6px; padding: 8px 14px 0; overflow-x: auto; }
+  #concepts.on { display: flex; }
+  #concepts button { display: flex; align-items: center; gap: 8px; min-width: 150px; padding: 5px 8px;
+                     border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text);
+                     font: inherit; text-align: left; cursor: pointer; }
+  #concepts button.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  #concepts img { width: 40px; height: 40px; object-fit: contain; background: var(--sheet); border-radius: 4px; }
+  #concepts .name { font-weight: 600; }
+  #concepts .total { color: var(--muted); font-size: 11px; }
 </style>
 </head>
 <body>
@@ -50,6 +59,7 @@
   <div id="title">Preview</div>
   <div id="subtitle"></div>
 </header>
+<div id="concepts" aria-label="Concepts"></div>
 <nav>
   <button id="tab3d" class="on" data-view="v3d">3D model</button>
   <button id="tabSheets" data-view="vsheets">Cut sheets</button>
@@ -338,6 +348,39 @@
   }
   window.addEventListener("resize", () => requestAnimationFrame(sizeLabels));
 
+  // ---- the concept strip (A, B, C...): click one to switch to it ------------
+  function setConcepts(info) {
+    const strip = $("concepts");
+    const items = (info && info.items) || [];
+    strip.classList.toggle("on", items.length > 0);
+    strip.textContent = "";
+    for (const c of items) {
+      const b = document.createElement("button");
+      b.classList.toggle("on", c.active);
+      b.title = c.method || "No parts yet";
+      const img = document.createElement("img");
+      img.src = c.thumbnail;
+      img.alt = "";
+      const text = document.createElement("div");
+      const name = document.createElement("div");
+      name.className = "name";
+      name.textContent = `${c.letter} · ${c.name}`;
+      const total = document.createElement("div");
+      total.className = "total";
+      total.textContent = c.total === null ? "No quote yet" : `${c.total.toFixed(2)} ${c.currency || ""}`;
+      text.append(name, total);
+      b.append(img, text);
+      if (!c.active) b.addEventListener("click", () => switchTo(c.letter));
+      strip.append(b);
+    }
+  }
+  async function switchTo(letter) {
+    try {
+      await fetch("/api/design/tool", { method: "POST", headers: { "Content-Type": "application/json" },
+                                        body: JSON.stringify({ name: "switch_concept", input: { name: letter } }) });
+    } catch (e) { /* the next poll shows where we are */ }
+  }
+
   // ---- polling ----------------------------------------------------------
   function render(s) {
     const prev = state;
@@ -348,6 +391,7 @@
     if (s.method_summary) bits.push(s.method_summary);
     if (s.estimate) bits.push(`about ${s.estimate.time_min.toFixed(0)} min to cut, total ${s.estimate.total_cost.toFixed(2)}`);
     $("subtitle").textContent = bits.join(" · ");
+    setConcepts(s.concepts);
     setScene(s.scene, s.model);
     setSheets(s);
     const last = s.steps.length ? s.steps[s.steps.length - 1] : null;

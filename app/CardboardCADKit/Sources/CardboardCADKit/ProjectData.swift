@@ -456,7 +456,7 @@ public final class ProjectViewsController {
     @ObservationIgnored private var client: ProjectDataClient?
 
     public static let designTools: Set<String> = [
-        "estimate_cost", "nest_sheets", "export_cut_files", "check_brief", "issue_quote",
+        "estimate_cost", "nest_sheets", "export_cut_files", "check_brief", "issue_quote", "freeze_concept",
     ]
 
     public init() {}

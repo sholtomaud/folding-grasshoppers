@@ -477,9 +477,11 @@ concept (A, B, C, D...) has its own design, parts, sheets and quote. The
 brief, settings and formulas belong to the project and are shared by all of
 them.
 
-- "Switch to concept B" makes it the one you are working on.
-- "Compare the concepts" lists each one side by side from the engine's
-  numbers: footprint, sheets, build hours, price and brief checks.
+- A strip above the preview shows every concept with a picture and its
+  quote total; click one to switch to it, or say "switch to concept B".
+- The **Concepts** tab (and "compare the concepts") lists each one side by
+  side from the engine's numbers: footprint, sheets, build hours, price and
+  brief checks, with the frozen versions below and a Freeze button.
 - "Freeze concept A" keeps a copy of it, in the saved-project layout, in
   `concepts/Concept-A/v1/`. A frozen version is never changed. Change the
   concept and freeze again, and you get `v2`.

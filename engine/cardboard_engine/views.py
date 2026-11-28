@@ -50,6 +50,7 @@ ACTIONS: Dict[str, str] = {
     "open_diagnostics": "Show the Diagnostics panel",
     "check_brief": "Check the design against the brief",
     "issue_quote": "Issue the current quote as the next frozen version",
+    "freeze_concept": "Freeze the active concept as its next version",
 }
 
 _COMMON = {"type", "id"}
@@ -123,6 +124,11 @@ def static_catalog(setting_keys=()) -> Dict[str, dict]:
                                                                  "total", "currency", "pdf")),
         "quotes.invoices": _collection("Invoices", ("number", "kind", "description", "reference", "issued_on",
                                                     "due_on", "amount", "currency", "pdf")),
+        "concepts.compare": _collection("Concepts side by side", ("name", "letter", "active", "method", "footprint",
+                                                                  "sheets", "build_hours", "total", "currency",
+                                                                  "brief", "versions")),
+        "concepts.versions": _collection("Frozen concept versions", ("concept", "version", "frozen_at", "total",
+                                                                     "currency", "folder")),
     }
     from .brief import FIELDS as BRIEF_FIELDS
 

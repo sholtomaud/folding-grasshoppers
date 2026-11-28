@@ -1144,6 +1144,21 @@ class DesignSession:
                         | {"reference": f"{i['quote']['number']} v{i['quote']['version']}",
                            "pdf": qv.invoice_pdf_path(v["record"])}
                         for i, v in zip(self._quotes_info()["invoices"], self.invoices)]
+            if binding == "concepts.compare":
+                return [{"name": r["name"], "letter": r["letter"], "active": r["active"],
+                         "method": r["method"] or "No parts yet",
+                         "footprint": (" x ".join(_mm(v) for v in r["footprint_mm"]) + " mm"
+                                       if r["footprint_mm"] else None),
+                         "sheets": r["sheets"], "build_hours": r["build_hours"], "total": r["total"],
+                         "currency": r["currency"],
+                         "brief": f"{r['brief']['pass']} pass, {r['brief']['warn']} warn, {r['brief']['fail']} fail",
+                         "versions": ", ".join(f"v{v}" for v in r["versions"])}
+                        for r in self.compare_concepts()]
+            if binding == "concepts.versions":
+                return [{"concept": c["name"], "version": v["version"], "frozen_at": v["frozen_at"],
+                         "total": v["total"], "currency": v["currency"],
+                         "folder": f"{CONCEPTS_DIR}/{c['slug']}/v{v['version']}"}
+                        for c in self.concepts for v in c["versions"]]
             if binding == "brief.checks":
                 return self.brief_checks()
             if binding == "brief.items":
@@ -1176,6 +1191,11 @@ class DesignSession:
                 add(line["value"])
             for r in self.settings.listing()["settings"]:
                 add(r["value"])
+            for c in self._concepts_info()["items"]:
+                add(c["total"])
+            for c in self.concepts:
+                for v in c["versions"]:
+                    add(v["total"])
         return out
 
     # ---- workflow tools ----------------------------------------------------
@@ -1842,6 +1862,15 @@ class DesignSession:
         with self._lock:
             return [self._concept_row(c) for c in self.concepts]
 
+    def concept_thumbnail(self, letter: str) -> Optional[str]:
+        """A small picture of a concept's model (SVG), for the concept strip. None if there is no such concept."""
+        with self._lock:
+            c = next((c for c in self.concepts if c["letter"].lower() == (letter or "").lower()), None)
+            if c is None:
+                return None
+            return self._in_concept(c, lambda: proj.model_svg(
+                [t for _, m in self._placed_meshes() for t in m.triangles()]))
+
     def _t_compare_concepts(self):
         rows = self.compare_concepts()
         if not rows:
@@ -1938,7 +1967,8 @@ class DesignSession:
             q = st["last_quote"]
             items.append({"name": c["name"], "letter": c["letter"], "active": c["name"] == self.active_concept,
                           "method": st["method_summary"], "total": q["total"] if q else None,
-                          "currency": q["currency"] if q else None, "versions": [v["version"] for v in c["versions"]]})
+                          "currency": q["currency"] if q else None, "versions": [v["version"] for v in c["versions"]],
+                          "thumbnail": f"/api/design/concepts/{c['letter']}/thumbnail.svg?v={self.version}"})
         return {"active": self.active_concept, "items": items}
 
     def _read_concepts(self, scratch: "DesignSession", directory: str, info) -> List[dict]:
