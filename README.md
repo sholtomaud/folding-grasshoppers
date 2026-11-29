@@ -485,6 +485,15 @@ them.
 - "Freeze concept A" keeps a copy of it, in the saved-project layout, in
   `concepts/Concept-A/v1/`. A frozen version is never changed. Change the
   concept and freeze again, and you get `v2`.
+- "Export the pitch" makes a client PDF in `pitch/`, named
+  `<client> pitch <date>.pdf`: a cover listing the concepts and their prices,
+  then a page per concept with a picture of the model, a short description
+  the assistant writes, its size, construction, parts, sheets and build
+  time, the brief checks and the engine's price. Exporting freezes the
+  versions it shows; a concept that hasn't changed since its last frozen
+  version keeps it. Exporting again after a change makes new versions and a
+  new PDF, and earlier pitches stay in the folder. The client name comes
+  from the `client_name` setting.
 - The project folder holds the active concept as usual. The others are in
   `concepts/<name>/current/`, and opening the project brings back every
   concept and version.
