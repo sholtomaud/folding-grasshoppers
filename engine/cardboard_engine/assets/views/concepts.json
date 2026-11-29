@@ -1,0 +1,24 @@
+{
+  "schema": "cardboardcad.view/1",
+  "id": "concepts",
+  "title": "Concepts",
+  "description": "The project's concepts side by side, from the engine's numbers, and their frozen versions.",
+  "blocks": [
+    {
+      "type": "section",
+      "title": "Compare",
+      "blocks": [
+        {"type": "table", "bind": "concepts.compare", "columns": ["letter", "name", "method", "footprint", "sheets", "build_hours", "total", "currency", "brief", "versions"]},
+        {"type": "button", "label": "Freeze the active concept", "action": "freeze_concept"},
+        {"type": "text", "style": "caption", "text": "Ask Claude for concepts (\"make 3 concepts\", \"start concept B as a copy of this\"). Freezing keeps the concept as the next version in concepts/<name>/v1, v2...; a frozen version never changes."}
+      ]
+    },
+    {
+      "type": "section",
+      "title": "Frozen versions",
+      "blocks": [
+        {"type": "table", "bind": "concepts.versions", "columns": ["concept", "version", "frozen_at", "total", "currency", "folder"]}
+      ]
+    }
+  ]
+}

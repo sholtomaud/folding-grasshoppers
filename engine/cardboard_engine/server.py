@@ -553,6 +553,14 @@ def _register_design(app: Flask) -> DesignSession:
             body = fh.read()
         return body, 200, {"Content-Type": "text/x-python; charset=utf-8", "Cache-Control": "no-store"}
 
+    @app.get("/api/design/concepts/<letter>/thumbnail.svg")
+    def concept_thumbnail(letter):
+        """A picture of one concept's model, for the concept strip in the preview."""
+        svg = session.concept_thumbnail(letter)
+        if svg is None:
+            return jsonify(error="not_found", message=f"There is no concept {letter}"), 404
+        return svg, 200, {"Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "no-store"}
+
     @app.get("/preview")
     def preview():
         with open(preview_path, "rb") as fh:
