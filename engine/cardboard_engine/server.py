@@ -386,6 +386,27 @@ def _register_design(app: Flask) -> DesignSession:
         except ViewError as exc:
             return jsonify(error="invalid_input", message=str(exc)), 422
 
+    # ---- history of the configurable layer (#31) ---------------------------
+    @app.get("/api/config/history")
+    def config_history():
+        """?file=views/<id>.json|formulas.json|settings.json|operations.json|workflows/<name>.json&scope="""
+        try:
+            rows = session.config_history(request.args.get("file"), request.args.get("scope") or "project")
+        except ValueError as exc:
+            return jsonify(error="invalid_input", message=str(exc)), 422
+        return jsonify(versions=rows)
+
+    @app.post("/api/config/revert")
+    def config_revert():
+        """{file, version, scope, set_by}: put an earlier version back (recorded as a new version)."""
+        data = request.get_json(silent=True) or {}
+        try:
+            out = session.revert_config(data.get("file"), data.get("version"), data.get("scope") or "project",
+                                        set_by=str(data.get("set_by") or "designer"))
+        except ValueError as exc:
+            return jsonify(error="invalid_input", message=str(exc)), 422
+        return jsonify(out)
+
     # ---- diagnostics -----------------------------------------------------
     @app.get("/api/diagnostics")
     def diagnostics_read():

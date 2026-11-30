@@ -390,12 +390,16 @@ class SettingsStore:
             if key not in BUILTIN_DEFINITIONS and key not in known:
                 data["definitions"].append(defn.to_dict())
                 known.add(key)
+        from . import history
+
         if layer == "default":
             self._write(self.defaults_path, data)
+            history.record_file(self.defaults_path, who)
         elif layer == "project":
             folder = self._project_folder()
             if folder:
                 self._write(os.path.join(folder, SETTINGS_FILE), data)
+                history.record_file(os.path.join(folder, SETTINGS_FILE), who)
         if notify and self.on_change is not None:
             self.on_change()
         return {k: v for k, (_, v) in checked.items()}

@@ -42,13 +42,14 @@ from . import brief as bf
 from . import structure as st
 from . import quotes as qv
 from . import operations as ops
+from . import history as hist
 from .rhino_sync import Override
 from .project import ProjectError
 from .settings import BUILTIN_DEFINITIONS, SettingsError, SettingsStore, definition_from, field_for_form
 from .views import ACTIONS, BLOCK_TYPES, ViewError, ViewStore, static_catalog
 from .workflow import WorkflowError, WorkflowStore
 
-VALIDATION_ERRORS = (SettingsError, FormulaError, ViewError, WorkflowError, ops.OperationError)
+VALIDATION_ERRORS = (SettingsError, FormulaError, ViewError, WorkflowError, ops.OperationError, hist.HistoryError)
 INPUT_ERRORS = (
     GeometryError, MeshFileError, ShapeError, PartsError, WaffleError, ContourError,
     NestError, UnfoldError, ExportError, CutEstimateError, ProjectError, sc.SceneError, bf.BriefError, st.StructureError, qv.QuoteError,
@@ -65,7 +66,7 @@ MAX_FORM_FIELDS = 12
 WORKFLOW_TOOLS = {"list_workflows", "save_workflow", "use_workflow", "set_workflow_defaults"}
 # Tools for settings, formulas, views and diagnostics: they do not change the design.
 SETUP_TOOLS = {"request_inputs", "get_settings", "add_formula", "list_formulas", "list_views", "save_view",
-               "read_diagnostics", "add_operation", "list_operations"}
+               "read_diagnostics", "add_operation", "list_operations", "config_history", "revert_config"}
 # Tools that do not change the design: a saved project stays saved.
 READ_ONLY_TOOLS = ({"model_info", "export_cut_files", "save_project", "list_objects", "select_object",
                     "check_brief", "check_structure", "list_quotes", "list_concepts", "compare_concepts"}
@@ -83,6 +84,8 @@ METHOD_TOOLS = {"waffle_slice", "contour_stack", "unfold"}
 SHEET_GAP_MM = 100.0  # between sheets laid side by side for Rhino
 MAX_PREVIEW_TRIANGLES = 400_000
 MAX_STEPS = 200
+# Project files of the configurable layer whose changes are kept in a history (#31).
+CONFIG_PROJECT_FILES = ("settings.json", "formulas.json", ops.OPERATIONS_FILE)
 MAX_CONCEPTS = 8
 CONCEPTS_DIR = "concepts"
 PITCH_DIR = "pitch"
@@ -595,6 +598,25 @@ TOOLS += [
         "the engine did not give. Earlier pitches are kept. Only when the designer asks for a pitch.",
         {"descriptions": {"type": "object", "description": "{concept letter or name: description}"},
          "client": {"type": "string", "default": "", "description": "Client name (default the client_name setting)"}},
+    ),
+    _tool(
+        "config_history",
+        "List the saved versions of a configurable file, with who changed it and when: views/<id>.json, "
+        "formulas.json, settings.json, operations.json or workflows/<name>.json.",
+        {"file": {"type": "string", "description": "e.g. views/project.json or formulas.json"},
+         "scope": {"type": "string", "enum": ["project", "all"], "default": "project",
+                   "description": "The project's file or the one for all projects (workflows are always all)"}},
+        required=["file"],
+    ),
+    _tool(
+        "revert_config",
+        "Put back an earlier version of a configurable file (see config_history). Putting it back is itself a "
+        "new version, so it can be undone the same way. Only when the designer asks.",
+        {"file": {"type": "string", "description": "e.g. views/project.json or formulas.json"},
+         "version": {"type": "integer", "description": "The version to put back"},
+         "scope": {"type": "string", "enum": ["project", "all"], "default": "project",
+                   "description": "The project's file or the one for all projects"}},
+        required=["file", "version"],
     ),
 ]
 for _t in TOOLS:
@@ -1227,7 +1249,7 @@ class DesignSession:
     def _t_save_workflow(self, name, steps, description="", defaults=None, questions=None, make_active=True):
         wf = self.workflows.save({"name": name, "description": description, "steps": steps,
                                   "defaults": defaults or {}, "questions": questions or []},
-                                 make_active=make_active)
+                                 make_active=make_active, set_by="Claude")
         state = "It is now the active workflow." if make_active else "The active workflow is unchanged."
         return (f"Saved workflow \"{wf['name']}\" with {len(wf['steps'])} steps to "
                 f"{self.workflows._path(wf['name'])}. {state}")
@@ -1902,6 +1924,72 @@ class DesignSession:
                          + (f"; frozen v{', v'.join(map(str, r['versions']))}" if r["versions"] else ""))
         return "Concepts (engine numbers):\n" + "\n".join(lines)
 
+    # ---- history of the configurable layer (#31) -------------------------------
+    def _config_path(self, file, scope: str = "project") -> str:
+        """The path of a configurable file named as views/<id>.json, formulas.json... Raises HistoryError."""
+        from .views import ID_RE, views_dir
+        from .settings import settings_dir
+
+        if not isinstance(file, str) or scope not in ("project", "all"):
+            raise hist.HistoryError("Give the file, e.g. views/project.json, and scope project or all")
+        names = "views/<id>.json, formulas.json, settings.json, operations.json or workflows/<name>.json"
+        parts = file.strip().split("/")
+        if len(parts) == 2 and parts[0] == "workflows" and parts[1].endswith(".json"):
+            wf = self.workflows.get(parts[1][:-5])
+            if wf is None:
+                raise hist.HistoryError(f"There is no workflow called {parts[1][:-5]!r}")
+            return self.workflows._path(wf["name"])
+        if scope == "project":
+            if self.project is None:
+                raise hist.HistoryError("Save the project first: its history is kept in the project folder")
+            root = self.project["folder"]
+            views = os.path.join(root, "views")
+        else:
+            root = settings_dir(self.home)
+            views = views_dir(self.home)
+        if len(parts) == 2 and parts[0] == "views" and parts[1].endswith(".json") and ID_RE.match(parts[1][:-5]):
+            return os.path.join(views, parts[1])
+        if len(parts) == 1 and parts[0] in CONFIG_PROJECT_FILES:
+            if scope == "all" and parts[0] == ops.OPERATIONS_FILE:
+                return self.operations.defaults_path
+            return os.path.join(root, parts[0])
+        raise hist.HistoryError(f"{file!r} is not a configurable file. Files with a history: {names}")
+
+    def config_history(self, file, scope: str = "project") -> List[dict]:
+        with self._lock:
+            return hist.entries(self._config_path(file, scope))
+
+    def revert_config(self, file, version, scope: str = "project", set_by: str = "designer") -> dict:
+        with self._lock:
+            path = self._config_path(file, scope)
+            entry = hist.revert(path, version, set_by)
+            name = os.path.basename(path)
+            if scope == "project" and name in CONFIG_PROJECT_FILES:
+                folder = self.project["folder"]
+                if name == "settings.json":
+                    from .settings import _clean_file, _read_json
+
+                    self.settings.project_data = _clean_file(_read_json(path))
+                elif name == "formulas.json":
+                    self.formulas.load_project(folder)
+                else:
+                    self.operations.load_project(folder)
+            if self.last_estimate is not None and name in ("settings.json", "formulas.json"):
+                self._settings_changed()
+            return entry
+
+    def _t_config_history(self, file, scope="project"):
+        rows = self.config_history(file, scope)
+        if not rows:
+            return f"{file} has no saved versions yet."
+        return f"Versions of {file} ({scope}):\n" + "\n".join(
+            f"- v{e['version']}: {e['set_by']}, {e['at']}" + (f" ({e['note']})" if e["note"] else "")
+            + (" [removed]" if e["removed"] else "") for e in rows)
+
+    def _t_revert_config(self, file, version, scope="project"):
+        self.revert_config(file, version, scope, set_by="Claude")
+        return f"Put back v{version} of {file} ({scope}). That is saved as a new version, so it can be undone."
+
     def _t_list_concepts(self):
         if not self.concepts:
             return "There are no concepts yet: the project has one design. new_concept starts concept B."
@@ -2471,6 +2559,8 @@ class DesignSession:
                 if not os.path.exists(os.path.join(directory, rel)):
                     files[rel] = data
             proj.write_files(directory, files, previous, keep=frozen)
+            for rel in CONFIG_PROJECT_FILES:
+                hist.record_file(os.path.join(directory, rel), "designer", "saved with the project")
             self.project = {"name": clean, "folder": directory, "saved_version": self.version,
                             "files": proj.fingerprint(directory, manifest_files)}
             return {"name": clean, "folder": directory, "files": manifest_files, "version": self.version}

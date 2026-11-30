@@ -384,6 +384,15 @@ saying why. **Undo Last Change** at the top of a tab puts the file back
 exactly as it was. A new kind of building block still needs a new version
 of the app.
 
+**Every change is kept.** Each change to a view, the formulas, the
+settings, part operations or a workflow is kept as a version, with who made
+it (you, Tobias or Claude) and when. Ask the assistant "what changed in the
+formulas?" or "put the project view back the way it was on Monday" and it
+lists the versions and puts one back. Putting a version back is itself a new
+version, so nothing is lost. The versions sit beside each file in a hidden
+`.history` folder (`views/.history/project.json/`, `.history/formulas.json/`
+in a project folder).
+
 **Diagnostics.** The **Diagnostics** tab lists what Grasshopper (LiveDesign
 and its listener's On switch, SendToFoldTheory), the engine's tools and the
 checks on forms, views and formulas reported, newest first. Filter by
@@ -971,6 +980,13 @@ Use these to check the app form, Grasshopper and the engine agree.
 
 Read [AGENTS.md](./AGENTS.md) first. Work is test-first, and the tests are
 sealed by [agentic-uplift](https://github.com/sholtomaud/agentic-uplift).
+
+What views, formulas, settings, workflows and part operations may name (schema
+versions, registered actions, view blocks, formula functions, geometry
+primitives, the engine's host and the hosts the app talks to) is listed in
+`engine/cardboard_engine/core.py` and pinned by the locked
+`engine/tests/test_core_lock.py`. Changing any of it is a core change: the
+proof gate fails until a maintainer adds the `allow-test-change` label.
 
 All commands below run from `~/src/folding-grasshoppers`.
 
