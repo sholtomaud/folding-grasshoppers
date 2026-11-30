@@ -73,7 +73,8 @@ READ_ONLY_TOOLS = ({"model_info", "export_cut_files", "save_project", "list_obje
 # The brief, checks, issued quotes and invoices: not workflow steps, and failing brief checks are not
 # reported back on them.
 BRIEF_TOOLS = {"set_brief", "check_brief", "check_structure", "issue_quote", "make_invoice", "list_quotes",
-               "new_concept", "switch_concept", "list_concepts", "freeze_concept", "compare_concepts"}
+               "new_concept", "switch_concept", "list_concepts", "freeze_concept", "compare_concepts",
+               "export_pitch"}
 # Scene (#43): tools that take an optional object name, and the scene tools themselves.
 OBJECT_TOOLS = ("create_shape", "load_model_file", "scale_model", "model_info", "waffle_slice", "contour_stack",
                 "unfold", "clear_rhino_override", "check_structure", "apply_operation", "undo_operation")
@@ -84,6 +85,8 @@ MAX_PREVIEW_TRIANGLES = 400_000
 MAX_STEPS = 200
 MAX_CONCEPTS = 8
 CONCEPTS_DIR = "concepts"
+PITCH_DIR = "pitch"
+PITCH_TRIANGLES = 6000  # model triangles drawn on a pitch page
 # A concept's design: every per-object attribute and the scene's (see _design_snapshot).
 DESIGN_ATTRS = sc.OBJECT_ATTRS + ("recipe", "nested", "last_estimate", "last_quote", "scene_doc", "scene_objects",
                                   "active", "last_structure")
@@ -104,7 +107,7 @@ You turn what the designer asks for into calls to the tools you have. The tools 
 4. Then estimate_cost (machine time and money) and export_cut_files (DXF or SVG cut files, one per sheet).
 The active workflow (below) says which of these steps to run, in what order, and with which saved values.
 5. save_project saves everything (model, parts, cut files, estimate, a preview picture) as a project folder the designer can reopen.
-   Concepts: one project can hold several concepts (A, B, C, D) for the client, each its own design with its own quote; the brief, settings and formulas are the project's. new_concept starts the next one (a copy of the current concept, or blank), switch_concept moves between them, compare_concepts lists each one's footprint, sheets, build hours, price and brief checks, and freeze_concept keeps a version that never changes (concepts/<name>/v1, v2...). When asked for three concepts, build each in a different construction style (for example a waffle, a contour stack and an unfold) and finish each with nest_sheets and estimate_cost.
+   Concepts: one project can hold several concepts (A, B, C, D) for the client, each its own design with its own quote; the brief, settings and formulas are the project's. new_concept starts the next one (a copy of the current concept, or blank), switch_concept moves between them, compare_concepts lists each one's footprint, sheets, build hours, price and brief checks, and freeze_concept keeps a version that never changes (concepts/<name>/v1, v2...). When asked for three concepts, build each in a different construction style (for example a waffle, a contour stack and an unfold) and finish each with nest_sheets and estimate_cost. export_pitch makes the client pitch PDF (a cover and one page per concept, with your short description of each); it freezes the versions it shows.
 
 Everything is in millimetres. Z is up and models sit on the ground. Typical board: single-wall corrugated 3 mm, double-wall 6 mm, honeycomb board 10 to 20 mm. Common sheet sizes: 1200 x 800, 1000 x 700, 2400 x 1200 mm. When the designer gives no value, use the tool defaults and say which you used.
 
@@ -583,6 +586,16 @@ TOOLS += [
     ),
     _tool("compare_concepts", "Compare the concepts side by side from the engine's numbers: footprint, sheets, "
                               "build hours, price and brief checks.", {}),
+    _tool(
+        "export_pitch",
+        "Make the client pitch PDF in pitch/<client> pitch <date>.pdf: a cover, then one page per concept with a "
+        "picture of its model, the description you write, its key sizes, the brief checks and the engine's price. "
+        "It freezes each concept as shown (a concept unchanged since its last frozen version keeps it). Write each "
+        "description from the design itself: two or three plain sentences for the client, no prices or numbers "
+        "the engine did not give. Earlier pitches are kept. Only when the designer asks for a pitch.",
+        {"descriptions": {"type": "object", "description": "{concept letter or name: description}"},
+         "client": {"type": "string", "default": "", "description": "Client name (default the client_name setting)"}},
+    ),
 ]
 for _t in TOOLS:
     if _t["name"] in OBJECT_TOOLS:
@@ -714,6 +727,7 @@ class DesignSession:
         # concept's design is in the attributes above; the brief, settings and formulas are the project's.
         self.concepts: List[dict] = []
         self.active_concept: Optional[str] = None
+        self.pitches: List[dict] = []  # pitch PDFs (#48): {path, made_at, concepts, data}, never rewritten
         self._clear_all()
         self.steps: List[dict] = []
         # Where this Mac keeps per-Mac settings (projects location): the app's ENGINE_DATA_DIR.
@@ -757,6 +771,7 @@ class DesignSession:
             self.last_structure = None
             self.quote_versions, self.invoices = [], []
             self.concepts, self.active_concept = [], None
+            self.pitches = []
             self.steps = []
             self.project = None
             self.settings.clear_project()
@@ -1937,6 +1952,122 @@ class DesignSession:
         return (f"Froze {c['name']} as v{v['version']} ({folder}/). This version never changes; later changes "
                 f"make v{v['version'] + 1} when frozen again.{price}")
 
+    @staticmethod
+    def _fingerprint(files: Dict[str, Any]) -> str:
+        """What a concept version is made of, without the save time and design counter."""
+        import hashlib
+
+        h = hashlib.sha256()
+        for rel in sorted(files):
+            if rel == proj.MANIFEST:
+                continue
+            data = files[rel]
+            if rel in ("estimate/quote.json", "estimate/estimate.json"):
+                try:
+                    doc = json.loads(data)
+                    for k in ("made_at", "design_version"):
+                        doc.pop(k, None)
+                    data = json.dumps(doc, sort_keys=True)
+                except ValueError:
+                    pass
+            h.update(rel.encode() + b"\0" + (data if isinstance(data, bytes) else data.encode("utf-8")) + b"\0")
+        return h.hexdigest()
+
+    def _t_export_pitch(self, descriptions=None, client=""):
+        descriptions = descriptions or {}
+        if not self.concepts and not self._placed_meshes():
+            raise ToolInputError("There is no model yet, so there is nothing to pitch")
+        self._ensure_concepts()
+        wanted = {}
+        for key, text in descriptions.items():
+            if not isinstance(text, str):
+                raise ToolInputError(f"The description of {key} must be text")
+            try:
+                wanted[self._concept(key)["name"]] = text.strip()[:1200]
+            except ToolInputError:
+                have = ", ".join(f"{c['letter']} ({c['name']})" for c in self.concepts)
+                raise ToolInputError(f"There is no concept {key}; descriptions are by concept letter or name: {have}")
+        pages, froze = [], []
+        for c in self.concepts:
+            if not self._in_concept(c, lambda: bool(self._placed_meshes())):
+                continue
+            now = self._fingerprint(self._in_concept(c, lambda: self._concept_files(c)))
+            if not c["versions"] or self._fingerprint(c["versions"][-1]["files"]) != now:
+                self._t_freeze_concept(c["name"])
+                froze.append(f"{c['name']} v{c['versions'][-1]['version']}")
+            v = c["versions"][-1]
+
+            def page():
+                return (self._concept_row(c), self.brief_checks(),
+                        proj.model_drawing([t for _, m in self._placed_meshes() for t in m.triangles()],
+                                           max_triangles=PITCH_TRIANGLES))
+            row, checks, drawing = self._in_concept(c, page)
+            pages.append((c, v, row, checks, drawing, wanted.get(c["name"]) or row["method"] or ""))
+        if not pages:
+            raise ToolInputError("No concept has a model yet, so there is nothing to pitch")
+        today = datetime.date.today().isoformat()
+        client = (client or self.settings.resolve("client_name")["value"] or
+                  (self.project["name"] if self.project else "") or "Client").strip()
+        data = self._pitch_pdf(client, today, pages)
+        stem = re.sub(r'[\\/:*?"<>|]+', " ", client).strip()[:80] or "Client"
+        taken = {p["path"] for p in self.pitches}
+        folder = self.project["folder"] if self.project else None
+        n, path = 1, f"{PITCH_DIR}/{stem} pitch {today}.pdf"
+        while path in taken or (folder and os.path.exists(os.path.join(folder, path))):
+            n += 1
+            path = f"{PITCH_DIR}/{stem} pitch {today} {n}.pdf"
+        from .settings import now_iso
+
+        self.pitches.append({"path": path, "made_at": now_iso(), "data": data,
+                             "concepts": [{"name": c["name"], "version": v["version"]} for c, v, *_ in pages]})
+        if folder:
+            proj._write_atomic(os.path.join(folder, path), data)
+        shown = ", ".join(f"{c['name']} v{v['version']}" for c, v, *_ in pages)
+        new = f" Froze {', '.join(froze)} for it." if froze else " Every concept was already frozen as shown."
+        where = "" if folder else " It is saved into the project folder with save_project."
+        return f"Exported the pitch {path} with a cover and {len(pages)} concept page(s): {shown}.{new}{where}"
+
+    def _pitch_pdf(self, client: str, today: str, pages) -> bytes:
+        from .pdf import TextPdf
+
+        company = self.settings.resolve("company_name")["value"] or brand.APP_NAME
+        doc = TextPdf()
+        doc.heading(f"{client}: design concepts")
+        doc.text(f"From {company}, {today}.")
+        if self.project:
+            doc.text(f"Project: {self.project['name']}")
+        doc.gap()
+        for c, v, row, *_ in pages:
+            price = f"{v['total']:,.2f} {v['currency'] or ''}".strip() if v["total"] is not None else "no quote yet"
+            doc.line(f"{c['letter']}  {c['name']} v{v['version']}", price)
+        doc.gap()
+        doc.text("Prices are the engine's quote for each concept version shown, including GST where it applies.")
+        for c, v, row, checks, drawing, description in pages:
+            doc.new_page()
+            doc.heading(f"Concept {c['letter']}: {c['name']} v{v['version']}")
+            if drawing[1]:
+                doc.picture(drawing, 300)
+            if description:
+                doc.text(description)
+                doc.gap()
+            doc.subheading("Key sizes")
+            if row["footprint_mm"]:
+                doc.text("Size: " + " x ".join(_mm(x) for x in row["footprint_mm"]) + " mm (width x depth x height)")
+            doc.text(f"Construction: {row['method'] or 'not decided yet'}")
+            doc.text(f"Parts: {row['parts']}; sheets: {row['sheets'] if row['sheets'] is not None else '-'}")
+            if row["build_hours"] is not None:
+                doc.text(f"Build time: {row['build_hours']} h")
+            doc.gap()
+            if checks:
+                doc.subheading("Brief checks")
+                for ch in checks:
+                    doc.text(f"{ch['label']}: {ch['status']} ({ch['message']})")
+                doc.gap()
+            doc.subheading("Price")
+            price = f"{v['total']:,.2f} {v['currency'] or ''}".strip() if v["total"] is not None else "no quote yet"
+            doc.line(f"{c['name']} v{v['version']}", price)
+        return doc.render()
+
     def _concepts_files(self) -> Tuple[Dict[str, Any], Dict[str, Any], dict]:
         """For save_project: the other concepts' current files, the frozen files, and the manifest entry."""
         current: Dict[str, Any] = {}
@@ -1970,6 +2101,22 @@ class DesignSession:
                           "currency": q["currency"] if q else None, "versions": [v["version"] for v in c["versions"]],
                           "thumbnail": f"/api/design/concepts/{c['letter']}/thumbnail.svg?v={self.version}"})
         return {"active": self.active_concept, "items": items}
+
+    @staticmethod
+    def _read_pitches(directory: str, raw) -> List[dict]:
+        out = []
+        for p in raw or []:
+            rel = proj._safe_rel(p.get("path", "")) if isinstance(p, dict) else None
+            if rel is None:
+                raise ProjectError(f"{proj.MANIFEST}: a pitch names a file outside the project")
+            path = os.path.join(directory, rel)
+            if not os.path.isfile(path):
+                continue  # deleted by hand: nothing to keep
+            with open(path, "rb") as fh:
+                data = fh.read()
+            out.append({"path": rel, "made_at": str(p.get("made_at") or ""), "data": data,
+                        "concepts": p.get("concepts") if isinstance(p.get("concepts"), list) else []})
+        return out
 
     def _read_concepts(self, scratch: "DesignSession", directory: str, info) -> List[dict]:
         """Rebuild the concepts that are not active (each into the scratch session in turn) and read the
@@ -2308,14 +2455,18 @@ class DesignSession:
                 files.update(current)
             if chat is not None:
                 files[proj.CHAT] = json.dumps(chat, ensure_ascii=False, indent=1) + "\n"
-            manifest_files = sorted(set(files) | set(frozen) | {proj.MANIFEST} | (
+            manifest_files = sorted(set(files) | set(frozen) | {p["path"] for p in self.pitches} | {proj.MANIFEST} | (
                 {proj.CHAT} if os.path.isfile(os.path.join(directory, proj.CHAT)) else set()))
             manifest = self._manifest(clean, manifest_files)
             if concepts is not None:
                 manifest["concepts"] = concepts
                 manifest["concept_settings"] = self.settings.concept_data
+            if self.pitches:
+                manifest["pitches"] = [{k: p[k] for k in ("path", "made_at", "concepts")} for p in self.pitches]
             files[proj.MANIFEST] = json.dumps(manifest, indent=2) + "\n"
-            # Frozen versions are written once and never again.
+            for p in self.pitches:
+                frozen[p["path"]] = p["data"]
+            # Frozen versions and pitches are written once and never again.
             for rel, data in frozen.items():
                 if not os.path.exists(os.path.join(directory, rel)):
                     files[rel] = data
@@ -2486,6 +2637,7 @@ class DesignSession:
 
             scratch.settings.concept_data = _clean_file(m.get("concept_settings"))
         rel = self._rebuild_design(scratch, directory, m)
+        scratch.pitches = self._read_pitches(directory, m.get("pitches"))
         scratch.concepts = concepts
         scratch.active_concept = m["concepts"]["active"] if concepts else None
         chat = proj.read_chat(directory)
@@ -2494,7 +2646,7 @@ class DesignSession:
                          "board_thickness", "nested", "last_estimate", "last_quote", "recipe", "overrides",
                          "generated", "scene_objects", "active", "scene_doc", "brief", "quote_versions", "invoices",
                          "joint_counts", "cut_edges", "applied_ops", "concepts", "active_concept",
-                         "last_structure"):
+                         "last_structure", "pitches"):
                 setattr(self, attr, getattr(scratch, attr))
             self.notes, self.notices = [], []
             self.settings.project_data = scratch.settings.project_data

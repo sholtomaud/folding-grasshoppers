@@ -1,8 +1,9 @@
-"""A small text-only PDF writer for quotes and invoices (#47).
+"""A small PDF writer for quotes, invoices (#47) and pitches (#48).
 
 No dependency: the engine writes PDF 1.4 itself, with the standard Helvetica
 and Courier fonts (nothing embedded). Body text is Courier, so columns of
-amounts line up by padding. The output has no dates or ids in it, so the same
+amounts line up by padding. Pictures (a model drawn by ``project.model_drawing``)
+are vector shapes. The writer adds no dates or ids of its own, so the same
 document always gives the same bytes and a frozen quote's PDF never changes.
 
 ``pdf_text`` reads the text back out of a PDF this module wrote (for tests,
@@ -53,9 +54,42 @@ class TextPdf:
     def gap(self) -> None:
         self._rows.append(("", 0, ""))
 
+    def new_page(self) -> None:
+        self._rows.append(("PAGE", 0, ""))
+
+    def picture(self, drawing, height: int = 300) -> None:
+        """A model picture: (view box, [((r, g, b), points)]) in SVG coordinates, fitted into the text width."""
+        self._rows.append(("PIC", height, drawing))
+
+    @staticmethod
+    def _picture_ops(drawing, top: float, height: float) -> List[bytes]:
+        (vx, vy, vw, vh), polys = drawing
+        width = PAGE_W - 2 * MARGIN
+        k = min(width / max(vw, 1e-9), height / max(vh, 1e-9))
+        ox = MARGIN + (width - vw * k) / 2
+        oy = top - (height - vh * k) / 2  # the picture's top edge, centred in its box
+        ops = []
+        for (r, g, b), pts in polys:
+            path = b" ".join(b"%.2f %.2f %s" % (ox + (x - vx) * k, oy - (y - vy) * k, b"m" if i == 0 else b"l")
+                             for i, (x, y) in enumerate(pts))
+            ops.append(b"%.3f %.3f %.3f rg %.3f %.3f %.3f RG 0.2 w %s h B" % (
+                r / 255, g / 255, b / 255, r / 255, g / 255, b / 255, path))
+        return ops
+
     def _pages(self) -> List[bytes]:
         pages, ops, y = [], [], PAGE_H - MARGIN
         for font, size, text in self._rows:
+            if font == "PAGE":
+                pages.append(b"\n".join(ops))
+                ops, y = [], PAGE_H - MARGIN
+                continue
+            if font == "PIC":
+                if y - size < MARGIN and ops:
+                    pages.append(b"\n".join(ops))
+                    ops, y = [], PAGE_H - MARGIN
+                ops += self._picture_ops(text, y, size)
+                y -= size + LINE_H
+                continue
             step = LINE_H if size <= BODY_SIZE else size + 8
             if y - step < MARGIN and ops:
                 pages.append(b"\n".join(ops))

@@ -420,11 +420,13 @@ def estimate_csv(est: dict) -> str:
 _COS30 = math.cos(math.radians(30))
 
 
-def model_svg(triangles: Sequence[Sequence[Sequence[float]]], size: int = 800) -> str:
-    """An isometric picture of the triangles, shaded like kraft board (painter's algorithm)."""
+def model_drawing(triangles: Sequence[Sequence[Sequence[float]]], max_triangles: int = MAX_SVG_TRIANGLES):
+    """The isometric picture of the triangles as (view box, [((r, g, b), points)]), back to front.
+
+    Shaded like kraft board (painter's algorithm); y points down, as in SVG."""
     tris = list(triangles)
-    if len(tris) > MAX_SVG_TRIANGLES:
-        step = math.ceil(len(tris) / MAX_SVG_TRIANGLES)
+    if len(tris) > max_triangles:
+        step = math.ceil(len(tris) / max_triangles)
         tris = tris[::step]
     light = (-0.45, -0.65, 0.62)
     drawn = []
@@ -447,6 +449,16 @@ def model_svg(triangles: Sequence[Sequence[Sequence[float]]], size: int = 800) -
         x0, x1, y0, y1 = 0.0, 1.0, 0.0, 1.0
     pad = 0.05 * max(x1 - x0, y1 - y0, 1e-6)
     vb = (x0 - pad, y0 - pad, (x1 - x0) + 2 * pad, (y1 - y0) + 2 * pad)
+    polys = []
+    for _, shade, pts in drawn:
+        k = 0.55 + 0.45 * shade
+        polys.append(((round(196 * k), round(154 * k), round(108 * k)), pts))
+    return vb, polys
+
+
+def model_svg(triangles: Sequence[Sequence[Sequence[float]]], size: int = 800) -> str:
+    """An isometric picture of the triangles, shaded like kraft board (painter's algorithm)."""
+    vb, polys = model_drawing(triangles)
     scale = size / max(vb[2], vb[3])
     w, h = max(1, round(vb[2] * scale)), max(1, round(vb[3] * scale))
     out = [
@@ -455,9 +467,7 @@ def model_svg(triangles: Sequence[Sequence[Sequence[float]]], size: int = 800) -
         f'<rect x="{vb[0]:.3f}" y="{vb[1]:.3f}" width="{vb[2]:.3f}" height="{vb[3]:.3f}" fill="#f7f4ee"/>',
     ]
     stroke = max(vb[2], vb[3]) / 1500
-    for _, shade, pts in drawn:
-        k = 0.55 + 0.45 * shade
-        r, g, b = round(196 * k), round(154 * k), round(108 * k)
+    for (r, g, b), pts in polys:
         p = " ".join(f"{x:.2f},{y:.2f}" for x, y in pts)
         out.append(f'<polygon points="{p}" fill="rgb({r},{g},{b})" stroke="rgb({r},{g},{b})" '
                    f'stroke-width="{stroke:.3f}" stroke-linejoin="round"/>')
