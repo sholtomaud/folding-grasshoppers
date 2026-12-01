@@ -44,6 +44,7 @@ from . import quotes as qv
 from . import operations as ops
 from . import history as hist
 from . import proposals as pr
+from . import jobflow as jf
 from .rhino_sync import Override
 from .project import ProjectError
 from .settings import BUILTIN_DEFINITIONS, SettingsError, SettingsStore, definition_from, field_for_form
@@ -51,7 +52,7 @@ from .views import ACTIONS, BLOCK_TYPES, ViewError, ViewStore, static_catalog
 from .workflow import WorkflowError, WorkflowStore
 
 VALIDATION_ERRORS = (SettingsError, FormulaError, ViewError, WorkflowError, ops.OperationError, hist.HistoryError,
-                     pr.ProposalError)
+                     pr.ProposalError, jf.JobError)
 INPUT_ERRORS = (
     GeometryError, MeshFileError, ShapeError, PartsError, WaffleError, ContourError,
     NestError, UnfoldError, ExportError, CutEstimateError, ProjectError, sc.SceneError, bf.BriefError, st.StructureError, qv.QuoteError,
@@ -72,13 +73,14 @@ SETUP_TOOLS = {"request_inputs", "get_settings", "add_formula", "list_formulas",
                "propose", "list_proposals"}
 # Tools that do not change the design: a saved project stays saved.
 READ_ONLY_TOOLS = ({"model_info", "export_cut_files", "save_project", "list_objects", "select_object",
-                    "check_brief", "check_structure", "list_quotes", "list_concepts", "compare_concepts"}
+                    "check_brief", "check_structure", "list_quotes", "list_concepts", "compare_concepts",
+                    "job_status"}
                    | WORKFLOW_TOOLS | SETUP_TOOLS)
 # The brief, checks, issued quotes and invoices: not workflow steps, and failing brief checks are not
 # reported back on them.
 BRIEF_TOOLS = {"set_brief", "check_brief", "check_structure", "issue_quote", "make_invoice", "list_quotes",
                "new_concept", "switch_concept", "list_concepts", "freeze_concept", "compare_concepts",
-               "export_pitch"}
+               "export_pitch", "job_status", "tick_step", "use_job_workflow"}
 # Scene (#43): tools that take an optional object name, and the scene tools themselves.
 OBJECT_TOOLS = ("create_shape", "load_model_file", "scale_model", "model_info", "waffle_slice", "contour_stack",
                 "unfold", "clear_rhino_override", "check_structure", "apply_operation", "undo_operation")
@@ -128,6 +130,8 @@ When a design needs a kind of cut the methods do not make (a lock tab for a skin
 The app's tabs are JSON views (list_views shows the block types and bindings). When the designer wants a new tab, table or form, build it with save_view; the engine rejects a view that uses an unknown block, binding or action and says why.
 
 Proposals: when you think a formula, view, setting, workflow or part operation should change, or a design change would help ("7 ribs instead of 5"), and the designer did not ask for that exact change, use propose. The designer gets a card with what changes, why and the engine's check, and accepts, edits or rejects it; nothing changes until they accept, so don't make the change yourself as well. Propose on your own when you notice a pattern, such as the same line added by hand on several projects. list_proposals shows what was accepted and why others were rejected; don't propose a rejected change again unless something changed. config_history and revert_config list and put back earlier versions of those files when the designer asks.
+
+Job status: each project follows a job workflow from Lead to Paid (job_status shows it). Claude steps are done when their tools run; manual steps (client approved, board ordered...) are ticked by a person, or by you with tick_step only when the designer tells you it happened; gates (brief checks pass, a quote is issued) pass by themselves. When a gate blocks the next stage, say which check fails. To change the stages, propose a job_workflow.
 To find out why something went wrong (Grasshopper, Rhino, a form, a view, a tool), call read_diagnostics and answer from what it shows.
 
 The designer also works in Rhino, linked live to this app. When they reshape a flat part there, it becomes a Rhino hand edit (an override) that the app keeps through later steps for as long as it still fits the generated part. Treat hand edits as the designer's decisions: build on them and never undo them. Before a step that would change an overridden part (re-slicing with other settings, scaling the model), say which hand edits it affects and ask first. A message may start with notes on what the designer just changed in Rhino. model_info lists the hand edits; clear_rhino_override removes one, only when the designer asks.
@@ -641,6 +645,20 @@ TOOLS += [
         required=["kind", "change", "why"],
     ),
     _tool("list_proposals", "List the proposals: open, accepted and rejected (with the designer's reason).", {}),
+    _tool("job_status", "Show the project's job workflow (Lead to Paid): each stage and step, who did it and "
+                        "when, which gates pass, and the status (the last stage reached).", {}),
+    _tool(
+        "tick_step",
+        "Tick (or untick) a manual step of the job workflow, such as 'Client approved' or 'Board ordered', only "
+        "when the designer tells you it happened. Gates can't be ticked: they pass when their check passes.",
+        {"step": {"type": "string", "description": "The step's label or id"},
+         "done": {"type": "boolean", "default": True},
+         "note": {"type": "string", "default": "", "description": "e.g. 'by email on 3 May'"}},
+        required=["step"],
+    ),
+    _tool("use_job_workflow", "Switch this project to another saved job workflow (propose a new one with propose, "
+                              "kind job_workflow). Ticks of steps it shares are kept.",
+          {"name": {"type": "string"}}, required=["name"]),
 ]
 for _t in TOOLS:
     if _t["name"] in OBJECT_TOOLS:
@@ -751,6 +769,8 @@ class DesignSession:
         self.formulas = FormulaStore(home, lambda: self.project["folder"] if self.project else None,
                                      self.field_units)
         self.operations = ops.OperationStore(home, lambda: self.project["folder"] if self.project else None)
+        self.jobs = jf.JobStore(home, lambda: _TOOLS_BY_NAME.keys())
+        self.job = jf.new_state(self.jobs.all()[0])  # the job workflow and its ticks (#33)
         self.views = ViewStore(home, lambda: self.project["folder"] if self.project else None,
                                self.view_catalog, self.binding_data, self._view_rejected)
         self.forms: Dict[str, dict] = {}
@@ -822,6 +842,7 @@ class DesignSession:
             self.concepts, self.active_concept = [], None
             self.pitches = []
             self.proposals = []
+            self.job = jf.new_state(self.jobs.all()[0])
             self.steps = []
             self.project = None
             self.settings.clear_project()
@@ -868,6 +889,7 @@ class DesignSession:
                 result = ToolResult(text, setup_changed=name in WORKFLOW_TOOLS - {"list_workflows"},
                                     form=self._form, proposal=self._proposal)
                 self._record(name, checked)
+                self._job_ran(name)
             except (ToolInputError, *INPUT_ERRORS) as exc:
                 result = ToolResult(str(exc), True)
                 self._diagnose(name, exc)
@@ -1963,6 +1985,11 @@ class DesignSession:
             raise hist.HistoryError("Give the file, e.g. views/project.json, and scope project or all")
         names = "views/<id>.json, formulas.json, settings.json, operations.json or workflows/<name>.json"
         parts = file.strip().split("/")
+        if len(parts) == 2 and parts[0] == "job-workflows" and parts[1].endswith(".json"):
+            job = self.jobs.get(parts[1][:-5])
+            if job is None:
+                raise hist.HistoryError(f"There is no job workflow called {parts[1][:-5]!r}")
+            return self.jobs.path(job["name"])
         if len(parts) == 2 and parts[0] == "workflows" and parts[1].endswith(".json"):
             wf = self.workflows.get(parts[1][:-5])
             if wf is None:
@@ -2019,6 +2046,105 @@ class DesignSession:
         self.revert_config(file, version, scope, set_by="Claude")
         return f"Put back v{version} of {file} ({scope}). That is saved as a new version, so it can be undone."
 
+    # ---- job workflow and status (#33) --------------------------------------------
+    def _gate(self, check: str) -> Tuple[bool, str]:
+        if check == "brief_passes":
+            failed = [c for c in self.brief_checks() if c["status"] == "fail"]
+            if failed:
+                return False, "Brief check failed: " + "; ".join(f"{c['label']}: {c['message']}" for c in failed)
+            return True, "Every brief check passes" if self.brief else "There is no brief to check"
+        if check == "quote_issued":
+            return (True, f"{len(self.quote_versions)} quote version(s) issued") if self.quote_versions else (
+                False, "No quote has been issued yet (issue_quote)")
+        if check == "concepts_frozen":
+            if not self.concepts:
+                return False, "No concept has been frozen yet"
+            open_ = [c["name"] for c in self.concepts if not c["versions"]]
+            return (False, "Not frozen yet: " + ", ".join(open_)) if open_ else (True, "Every concept is frozen")
+        if check == "pitch_exported":
+            return (True, f"{len(self.pitches)} pitch PDF(s)") if self.pitches else (False, "No pitch PDF yet")
+        if check == "parts_nested":
+            return (True, "The parts are nested") if self.nested else (False, "The parts are not nested yet")
+        if check == "invoice_made":
+            return (True, f"{len(self.invoices)} invoice(s)") if self.invoices else (False, "No invoice yet")
+        return False, f"Unknown check {check}"
+
+    def _job_ran(self, tool_name: str) -> None:
+        from .settings import now_iso
+
+        if any(tool_name in s.get("tools", ()) for st in self.job["workflow"]["stages"] for s in st["steps"]):
+            self.job["ran"][tool_name] = now_iso()
+
+    def job_status(self) -> dict:
+        with self._lock:
+            return jf.evaluate(self.job, self._gate)
+
+    def tick_step(self, step, by: str = "designer", done: bool = True, note: str = "") -> dict:
+        """Tick (or untick) a step of the job workflow. Raises JobError."""
+        from .settings import now_iso
+
+        with self._lock:
+            stage, s = jf.find_step(self.job["workflow"], step)
+            if s["kind"] == "gate":
+                ok, message = self._gate(s["check"])
+                raise jf.JobError(f"{s['label']} is a gate: it passes by itself when its check passes, and can't "
+                                  f"be ticked. {'It passes now.' if ok else message}")
+            if done:
+                self.job["ticks"][s["id"]] = {"by": (by or "designer").strip()[:80], "at": now_iso(),
+                                              **({"note": str(note)[:200]} if note else {})}
+            else:
+                self.job["ticks"].pop(s["id"], None)
+                if s["kind"] == "claude":
+                    for t in s["tools"]:
+                        self.job["ran"].pop(t, None)
+            self._bump()
+            return self.job_status()
+
+    def use_job_workflow(self, name) -> dict:
+        with self._lock:
+            wf = self.jobs.get(name)
+            if wf is None:
+                raise jf.JobError(f"There is no job workflow called {name!r}. Job workflows: "
+                                  + ", ".join(w["name"] for w in self.jobs.all()))
+            ids = {s["id"] for st in wf["stages"] for s in st["steps"]}
+            self.job = {**self.job, "workflow": wf,
+                        "ticks": {k: v for k, v in self.job["ticks"].items() if k in ids}}
+            self._bump()
+            return self.job_status()
+
+    def list_projects(self, status=None) -> List[dict]:
+        """Saved projects in the projects location, with their status, optionally only one status."""
+        root = self.locations()["projects"]
+        out = []
+        try:
+            names = sorted(os.listdir(root))
+        except OSError:
+            names = []
+        for n in names[:2000]:
+            folder = os.path.join(root, n)
+            if not os.path.isfile(os.path.join(folder, proj.MANIFEST)):
+                continue
+            try:
+                m = proj.read_manifest(folder)
+            except ProjectError:
+                continue
+            row = {"name": m.get("name") or n, "folder": folder, "status": m.get("status") or "Lead",
+                   "saved_at": m.get("saved_at")}
+            if status is None or str(status).strip().lower() == row["status"].lower():
+                out.append(row)
+        return out
+
+    def _t_job_status(self):
+        return jf.status_text(self.job_status())
+
+    def _t_tick_step(self, step, done=True, note=""):
+        ev = self.tick_step(step, by="Claude (for the designer)", done=done, note=note)
+        return f"{'Ticked' if done else 'Unticked'} {step!r}. " + jf.status_text(ev).split("\n")[0]
+
+    def _t_use_job_workflow(self, name):
+        ev = self.use_job_workflow(name)
+        return f"This project now follows {ev['workflow']}. " + jf.status_text(ev).split("\n")[0]
+
     # ---- proposals (#32) -------------------------------------------------------
     DESIGN_PROPOSAL_EXCLUDED = SETUP_TOOLS | WORKFLOW_TOOLS | {"save_project", "export_cut_files", "export_pitch",
                                                               "model_info", "list_objects", "list_quotes",
@@ -2053,6 +2179,11 @@ class DesignSession:
                 wf = self.workflows.validate(change)
                 return ({"ok": True, "message": f"{len(wf['steps'])} steps, all tools known"},
                         self.workflows.get(wf["name"]), wf)
+            if kind == "job_workflow":
+                wf = self.jobs.check(change)
+                return ({"ok": True, "message": f"{len(wf['stages'])} stages: "
+                                                + " > ".join(s["name"] for s in wf["stages"])},
+                        self.jobs.get(wf["name"]), wf)
             if kind == "operation":
                 op = ops.validate_operation(change)
                 if any(o["key"] == op["key"] for o in ops.BUILTIN_OPERATIONS):
@@ -2148,6 +2279,8 @@ class DesignSession:
                     self.workflows.save(change, make_active=False, set_by=who)
                 elif kind == "operation":
                     self.operations.save_operation(change, scope=scope, set_by=who)
+                elif kind == "job_workflow":
+                    self.jobs.save(change, set_by=who)
                 else:
                     r = self.run_tool(change["tool"], change.get("input") or {})
                     if r.is_error:
@@ -2208,8 +2341,10 @@ class DesignSession:
     def _concept_files(self, c: dict) -> Dict[str, Any]:
         """The active concept as a saved-project folder: its files and manifest (no issued quotes)."""
         files = self._project_files(c["name"])
+        # Project-level records (issued quotes, invoices, proposals, the job's status) are not the concept's.
         files = {k: v for k, v in files.items()
-                 if not k.startswith((qv.QUOTES_DIR + "/", qv.INVOICES_DIR + "/"))}
+                 if not k.startswith((qv.QUOTES_DIR + "/", qv.INVOICES_DIR + "/", pr.PROPOSALS_DIR + "/"))
+                 and k != jf.JOB_FILE}
         listed = sorted(set(files) | {proj.MANIFEST})
         m = self._manifest(c["name"], listed)
         m["concept_settings"] = self.settings.concept_data
@@ -2807,6 +2942,8 @@ class DesignSession:
             files[qv.invoice_pdf_path(v["record"])] = qv.invoice_pdf(v["record"])
         for p in self.proposals:
             files[pr.rel_path(p["id"])] = pr.file_text(p)
+        if self.job["ticks"] or self.job["ran"] or self.job["workflow"]["name"] != jf.STANDARD_JOB_NAME:
+            files[jf.JOB_FILE] = jf.state_text(self.job)
         if self.brief:
             files[bf.BRIEF_FILE] = bf.file_text(self.brief)
             files[bf.BRIEF_MD] = bf.markdown(name, self.brief, self.brief_checks(),
@@ -2857,6 +2994,7 @@ class DesignSession:
             "workflow": {"name": self.workflows.active()["name"],
                          "apply_defaults": self.workflows.settings()["apply_defaults"]},
             "summary": self._summary(),
+            "status": self.job_status()["status"],
             "rhino_overrides": ([o.to_dict() for o in self.overrides.values()] if not self.scene_objects else []),
             "files": files,
         }
@@ -2933,6 +3071,9 @@ class DesignSession:
         rel = self._rebuild_design(scratch, directory, m)
         scratch.pitches = self._read_pitches(directory, m.get("pitches"))
         scratch.proposals = self._read_proposals(directory)
+        job_path = os.path.join(directory, jf.JOB_FILE)
+        if os.path.isfile(job_path):
+            scratch.job = jf.read_state(proj._read_text(job_path, proj.MAX_MANIFEST_BYTES, jf.JOB_FILE)) or scratch.job
         scratch.concepts = concepts
         scratch.active_concept = m["concepts"]["active"] if concepts else None
         chat = proj.read_chat(directory)
@@ -2941,7 +3082,7 @@ class DesignSession:
                          "board_thickness", "nested", "last_estimate", "last_quote", "recipe", "overrides",
                          "generated", "scene_objects", "active", "scene_doc", "brief", "quote_versions", "invoices",
                          "joint_counts", "cut_edges", "applied_ops", "concepts", "active_concept",
-                         "last_structure", "pitches", "proposals"):
+                         "last_structure", "pitches", "proposals", "job"):
                 setattr(self, attr, getattr(scratch, attr))
             self.notes, self.notices = [], []
             self.settings.project_data = scratch.settings.project_data

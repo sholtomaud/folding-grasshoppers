@@ -14,7 +14,7 @@ from typing import List, Optional
 
 PROPOSAL_SCHEMA = "foldtheory.proposal/1"
 PROPOSALS_DIR = "proposals"
-KINDS = ("formula", "view", "setting", "workflow", "operation", "design")
+KINDS = ("formula", "view", "setting", "workflow", "operation", "design", "job_workflow")
 STATUSES = ("open", "accepted", "rejected")
 ID_RE = re.compile(r"^P-(\d{4,6})$")
 MAX_PROPOSALS = 1000
