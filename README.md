@@ -415,6 +415,11 @@ assistant "where is this job at?", or tell it "the client approved by email"
 and it ticks that step. To change the stages, ask it to propose a new job
 workflow.
 
+The **Workflow** tab shows every step of the job: done (with who did it and
+when), next, and later. Tick a manual step in place and your name and the
+time are kept. A blocked gate says why in plain words, for example "Brief
+check failed: Height: …".
+
 **Diagnostics.** The **Diagnostics** tab lists what Grasshopper (LiveDesign
 and its listener's On switch, SendToFoldTheory), the engine's tools and the
 checks on forms, views and formulas reported, newest first. Filter by

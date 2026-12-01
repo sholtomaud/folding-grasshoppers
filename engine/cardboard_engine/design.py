@@ -1232,6 +1232,10 @@ class DesignSession:
                         | {"reference": f"{i['quote']['number']} v{i['quote']['version']}",
                            "pdf": qv.invoice_pdf_path(v["record"])}
                         for i, v in zip(self._quotes_info()["invoices"], self.invoices)]
+            if binding in ("job.status", "job.next"):
+                return self.job_status()[binding.split(".")[1]]
+            if binding == "job.steps":
+                return jf.step_rows(self.job_status())
             if binding == "concepts.compare":
                 return [{"name": r["name"], "letter": r["letter"], "active": r["active"],
                          "method": r["method"] or "No parts yet",

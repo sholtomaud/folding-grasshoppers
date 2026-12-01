@@ -127,6 +127,10 @@ def static_catalog(setting_keys=()) -> Dict[str, dict]:
         "concepts.compare": _collection("Concepts side by side", ("name", "letter", "active", "method", "footprint",
                                                                   "sheets", "build_hours", "total", "currency",
                                                                   "brief", "versions")),
+        "job.status": _scalar("Job status (the last stage reached)"),
+        "job.next": _scalar("Next stage of the job"),
+        "job.steps": _collection("Job steps", ("stage", "id", "title", "kind", "done", "by", "at", "message",
+                                               "state", "tickable")),
         "concepts.versions": _collection("Frozen concept versions", ("concept", "version", "frozen_at", "total",
                                                                      "currency", "folder")),
     }

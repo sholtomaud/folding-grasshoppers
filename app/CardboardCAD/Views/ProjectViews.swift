@@ -142,9 +142,13 @@ struct BlockView: View {
             VStack(alignment: .leading, spacing: 4) {
                 if let title = block.title { Text(title).font(.subheadline.bold()) }
                 ForEach(Array((views.value(block.bind)?.arrayValue ?? []).enumerated()), id: \.offset) { _, row in
-                    let done = row["done"]?.boolValue ?? false
-                    Label(row["title"]?.stringValue ?? "", systemImage: done ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(done ? .green : (row["optional"]?.boolValue == true ? .secondary : .primary))
+                    if let step = JobStepRow(row), row["state"] != nil {
+                        JobStepLine(step: step, stage: row["stage"]?.stringValue, views: views)
+                    } else {
+                        let done = row["done"]?.boolValue ?? false
+                        Label(row["title"]?.stringValue ?? "", systemImage: done ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(done ? .green : (row["optional"]?.boolValue == true ? .secondary : .primary))
+                    }
                 }
             }
         case "image":
@@ -620,6 +624,47 @@ struct ProposalCard: View {
             if error == nil {
                 editing = false
                 rejecting = false
+            }
+        }
+    }
+}
+
+/// One step of the job on the Workflow tab (#35): a manual or Claude step can be ticked in place;
+/// a gate shows why it does or doesn't pass.
+struct JobStepLine: View {
+    let step: JobStepRow
+    let stage: String?
+    let views: ProjectViewsController
+    @State private var sending = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if step.tickable {
+                Button {
+                    guard !sending else { return }
+                    sending = true
+                    Task {
+                        await views.tickStep(id: step.id, done: !step.done, by: NSFullUserName())
+                        sending = false
+                    }
+                } label: {
+                    Image(systemName: step.done ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(step.done ? .green : .primary)
+                }
+                .buttonStyle(.plain)
+                .help(step.done ? "Untick" : "Tick: your name and the time are kept")
+            } else {
+                Image(systemName: step.done ? "checkmark.seal.fill" : "exclamationmark.triangle")
+                    .foregroundStyle(step.done ? .green : (step.state == "blocked" ? .orange : .secondary))
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text((stage.map { "\($0): " } ?? "") + step.title)
+                    .fontWeight(step.state == "next" || step.state == "blocked" ? .semibold : .regular)
+                    .foregroundStyle(step.state == "later" ? .secondary : .primary)
+                if !step.detail.isEmpty {
+                    Text(step.detail).font(.caption)
+                        .foregroundStyle(step.state == "blocked" ? .orange : .secondary)
+                }
             }
         }
     }

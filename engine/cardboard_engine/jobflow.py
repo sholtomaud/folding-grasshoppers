@@ -222,6 +222,26 @@ def evaluate(state: dict, gate: Callable[[str], Tuple[bool, str]]) -> dict:
             "next": names[k + 1] if k + 1 < len(names) else None, "stages": stages}
 
 
+def step_rows(ev: dict) -> List[dict]:
+    """One row per step for the Workflow tab: done, next (the stage after the status), blocked or later."""
+    nxt = ev["next"]
+    rows = []
+    for st in ev["stages"]:
+        for s in st["steps"]:
+            if s["done"]:
+                state = "done"
+            elif st["name"] == nxt:
+                state = "blocked" if s["kind"] == "gate" else "next"
+            elif st["reached"]:
+                state = "next"
+            else:
+                state = "later"
+            rows.append({"stage": st["name"], "id": s["id"], "title": s["label"], "kind": s["kind"],
+                         "done": s["done"], "by": s["by"], "at": s["at"], "message": s["message"], "state": state,
+                         "tickable": s["kind"] != "gate"})
+    return rows
+
+
 def status_text(ev: dict) -> str:
     lines = [f"Status: {ev['status']}" + (f" (next: {ev['next']})" if ev["next"] else " (the job is done)")
              + f". Workflow: {ev['workflow']}."]
