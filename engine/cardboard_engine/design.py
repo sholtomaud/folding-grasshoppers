@@ -43,13 +43,15 @@ from . import structure as st
 from . import quotes as qv
 from . import operations as ops
 from . import history as hist
+from . import proposals as pr
 from .rhino_sync import Override
 from .project import ProjectError
 from .settings import BUILTIN_DEFINITIONS, SettingsError, SettingsStore, definition_from, field_for_form
 from .views import ACTIONS, BLOCK_TYPES, ViewError, ViewStore, static_catalog
 from .workflow import WorkflowError, WorkflowStore
 
-VALIDATION_ERRORS = (SettingsError, FormulaError, ViewError, WorkflowError, ops.OperationError, hist.HistoryError)
+VALIDATION_ERRORS = (SettingsError, FormulaError, ViewError, WorkflowError, ops.OperationError, hist.HistoryError,
+                     pr.ProposalError)
 INPUT_ERRORS = (
     GeometryError, MeshFileError, ShapeError, PartsError, WaffleError, ContourError,
     NestError, UnfoldError, ExportError, CutEstimateError, ProjectError, sc.SceneError, bf.BriefError, st.StructureError, qv.QuoteError,
@@ -66,7 +68,8 @@ MAX_FORM_FIELDS = 12
 WORKFLOW_TOOLS = {"list_workflows", "save_workflow", "use_workflow", "set_workflow_defaults"}
 # Tools for settings, formulas, views and diagnostics: they do not change the design.
 SETUP_TOOLS = {"request_inputs", "get_settings", "add_formula", "list_formulas", "list_views", "save_view",
-               "read_diagnostics", "add_operation", "list_operations", "config_history", "revert_config"}
+               "read_diagnostics", "add_operation", "list_operations", "config_history", "revert_config",
+               "propose", "list_proposals"}
 # Tools that do not change the design: a saved project stays saved.
 READ_ONLY_TOOLS = ({"model_info", "export_cut_files", "save_project", "list_objects", "select_object",
                     "check_brief", "check_structure", "list_quotes", "list_concepts", "compare_concepts"}
@@ -123,6 +126,8 @@ Prices, rates, margin and GST are settings, never tool inputs. When a tool says 
 When a quote needs a new kind of line (glue per joint, install crew hours, freight), add it with add_formula: an expression over settings and measurements, with a worked example the engine checks. Ask for any new value with request_inputs first (it can define a new field). Formulas use + - * / ^, min, max, round, ceil, floor, abs, if, sum and count, and units are checked.
 When a design needs a kind of cut the methods do not make (a lock tab for a skin, a hand hole, a cable notch, a slot), you can make the geometry tool yourself: add_operation saves a part operation, a JSON document built from the engine's profiles (rectangle, slot, circle, polyline, arc, barb, tooth), placed on an edge, at a point of a part or on the matching edge of the neighbouring part, and added, cut, scored or etched. Its sizes are expressions over the board (thickness, clearance, kerf) and the edge, with min and max, and it carries a worked example the engine checks. Then apply_operation applies it to unfold edges by number, or to a part; list_operations shows the built-in and saved ones (lock_tab, rib_notch for a skin flap that drops over a rib end, slot_joint for crossing panels, and hand_hole are built in) and undo_operation takes the last one off. Applied operations are kept through re-runs (a new board thickness resizes them) and saved with the project. Ask the designer before adding one for all projects.
 The app's tabs are JSON views (list_views shows the block types and bindings). When the designer wants a new tab, table or form, build it with save_view; the engine rejects a view that uses an unknown block, binding or action and says why.
+
+Proposals: when you think a formula, view, setting, workflow or part operation should change, or a design change would help ("7 ribs instead of 5"), and the designer did not ask for that exact change, use propose. The designer gets a card with what changes, why and the engine's check, and accepts, edits or rejects it; nothing changes until they accept, so don't make the change yourself as well. Propose on your own when you notice a pattern, such as the same line added by hand on several projects. list_proposals shows what was accepted and why others were rejected; don't propose a rejected change again unless something changed. config_history and revert_config list and put back earlier versions of those files when the designer asks.
 To find out why something went wrong (Grasshopper, Rhino, a form, a view, a tool), call read_diagnostics and answer from what it shows.
 
 The designer also works in Rhino, linked live to this app. When they reshape a flat part there, it becomes a Rhino hand edit (an override) that the app keeps through later steps for as long as it still fits the generated part. Treat hand edits as the designer's decisions: build on them and never undo them. Before a step that would change an overridden part (re-slicing with other settings, scaling the model), say which hand edits it affects and ask first. A message may start with notes on what the designer just changed in Rhino. model_info lists the hand edits; clear_rhino_override removes one, only when the designer asks.
@@ -618,6 +623,24 @@ TOOLS += [
                    "description": "The project's file or the one for all projects"}},
         required=["file", "version"],
     ),
+    _tool(
+        "propose",
+        "Propose a change for the designer to Accept, Edit or Reject: a formula, view, setting, workflow or part "
+        "operation, or a design change (a design tool and its input, e.g. waffle_slice with 7 ribs instead of "
+        "5). The engine checks it now and the app shows it as a card with what changes, why and the check; "
+        "nothing changes until the designer accepts. Use it for changes to formulas, views, settings, "
+        "workflows and operations unless the designer asked for that exact change, and when you notice a "
+        "pattern (\"you added freight by hand on three projects; shall I add a freight formula?\").",
+        {"kind": {"type": "string", "enum": list(pr.KINDS)},
+         "change": {"type": "object", "description": "formula: what add_formula takes; view: the view; setting: "
+                    "{key, value, definition?}; workflow: what save_workflow takes; operation: the operation; "
+                    "design: {tool, input}"},
+         "why": {"type": "string", "description": "One or two plain sentences on why"},
+         "scope": {"type": "string", "enum": ["project", "all"], "default": "project",
+                   "description": "This project or all projects (formula, view, setting, operation)"}},
+        required=["kind", "change", "why"],
+    ),
+    _tool("list_proposals", "List the proposals: open, accepted and rejected (with the designer's reason).", {}),
 ]
 for _t in TOOLS:
     if _t["name"] in OBJECT_TOOLS:
@@ -695,6 +718,8 @@ class ToolResult:
     setup_changed: bool = False
     # request_inputs: the form the app shows in the chat.
     form: Optional[dict] = None
+    # propose: the proposal the app shows as a card with Accept, Edit and Reject.
+    proposal: Optional[dict] = None
 
 
 def _mm(v: float) -> str:
@@ -730,6 +755,8 @@ class DesignSession:
                                self.view_catalog, self.binding_data, self._view_rejected)
         self.forms: Dict[str, dict] = {}
         self._form: Optional[dict] = None
+        self._proposal: Optional[dict] = None
+        self.proposals: List[dict] = []  # proposals (#32), oldest first
         self.last_quote: Optional[dict] = None
         # Rhino hand edits of flat parts, by part id. Kept through re-runs (see rhino_sync.py).
         self.overrides: Dict[str, Override] = {}
@@ -794,6 +821,7 @@ class DesignSession:
             self.quote_versions, self.invoices = [], []
             self.concepts, self.active_concept = [], None
             self.pitches = []
+            self.proposals = []
             self.steps = []
             self.project = None
             self.settings.clear_project()
@@ -810,6 +838,7 @@ class DesignSession:
         with self._lock:
             was_saved = self._is_saved()
             self._form = None
+            self._proposal = None
             try:
                 used, ask = {}, []
                 priced = [k for k in SETTING_ONLY_INPUTS.get(name, ()) if isinstance(args, dict) and k in args]
@@ -837,7 +866,7 @@ class DesignSession:
                     if extra:
                         text += "\n" + extra
                 result = ToolResult(text, setup_changed=name in WORKFLOW_TOOLS - {"list_workflows"},
-                                    form=self._form)
+                                    form=self._form, proposal=self._proposal)
                 self._record(name, checked)
             except (ToolInputError, *INPUT_ERRORS) as exc:
                 result = ToolResult(str(exc), True)
@@ -1990,6 +2019,179 @@ class DesignSession:
         self.revert_config(file, version, scope, set_by="Claude")
         return f"Put back v{version} of {file} ({scope}). That is saved as a new version, so it can be undone."
 
+    # ---- proposals (#32) -------------------------------------------------------
+    DESIGN_PROPOSAL_EXCLUDED = SETUP_TOOLS | WORKFLOW_TOOLS | {"save_project", "export_cut_files", "export_pitch",
+                                                              "model_info", "list_objects", "list_quotes",
+                                                              "list_concepts", "compare_concepts"}
+
+    def _check_change(self, kind: str, change, scope: str):
+        """(check, before, after) for a change, without making it."""
+        if not isinstance(change, dict):
+            return {"ok": False, "message": "The change must be an object"}, None, None
+        try:
+            if kind == "formula":
+                f = self.formulas.check_formula(change, "Claude")
+                before = next((x for x in self.formulas.all() if x["key"] == f["key"]), None)
+                ins = ", ".join(f"{k} {v.get('value') if isinstance(v, dict) else v}"
+                                for k, v in f["example"]["inputs"].items())
+                return ({"ok": True, "message": f"Worked example: {ins} gives {f['example']['expected']:,.2f} "
+                                                f"{f['unit']}, as expected".strip()}, before, f)
+            if kind == "view":
+                from .views import validate_view
+
+                v = validate_view(change, self.view_catalog())
+                return {"ok": True, "message": "The view checks out"}, self.views.get(v["id"]), v
+            if kind == "setting":
+                key = change.get("key")
+                if not isinstance(key, str):
+                    raise SettingsError("A setting change is {key, value}")
+                defn, value = self.settings.check(key, change.get("value"), change.get("definition"))
+                before = self.settings.resolve(key) if key in self.settings.definitions() else None
+                after = {"key": key, "label": defn.label, "value": value, "unit": defn.unit}
+                return {"ok": True, "message": f"{defn.label} {value} {defn.unit}".strip()}, before, after
+            if kind == "workflow":
+                wf = self.workflows.validate(change)
+                return ({"ok": True, "message": f"{len(wf['steps'])} steps, all tools known"},
+                        self.workflows.get(wf["name"]), wf)
+            if kind == "operation":
+                op = ops.validate_operation(change)
+                if any(o["key"] == op["key"] for o in ops.BUILTIN_OPERATIONS):
+                    raise ops.OperationError(f"{op['key']} is a built-in operation; give yours another key")
+                before = next((o for o in self.operations.all() if o["key"] == op["key"]), None)
+                return {"ok": True, "message": "Its worked example checks out"}, before, op
+            # design
+            tool_name = change.get("tool")
+            tool = _TOOLS_BY_NAME.get(tool_name) if isinstance(tool_name, str) else None
+            if tool is None or tool_name in self.DESIGN_PROPOSAL_EXCLUDED:
+                raise ToolInputError(f"{tool_name!r} is not a design tool a proposal can run")
+            args = change.get("input") or {}
+            checked = _check_args(tool, {k: v for k, v in args.items() if k != "object"}
+                                  if isinstance(args, dict) else args)
+            m = (self.recipe or {}).get("method") or {}
+            before = {"tool": m["tool"], "input": m["input"]} if m.get("tool") == tool_name else None
+            return {"ok": True, "message": f"{tool_name} accepts this input"}, before, {"tool": tool_name,
+                                                                                        "input": checked}
+        except (ToolInputError, *INPUT_ERRORS) as exc:
+            return {"ok": False, "message": str(exc)}, None, None
+
+    def proposal(self, pid) -> dict:
+        found = next((p for p in self.proposals if p["id"] == pid), None)
+        if found is None:
+            raise KeyError(pid)
+        return found
+
+    def _keep_proposal(self, p: dict) -> None:
+        """Write a proposal to the project folder (or Proposals/ in the documents folder)."""
+        rel = pr.rel_path(p["id"])
+        if self.project is not None:
+            folder = self.project["folder"]
+            proj._write_atomic(os.path.join(folder, rel), pr.file_text(p))
+            self.project.setdefault("files", {}).update(proj.fingerprint(folder, [rel]))
+        else:
+            proj._write_atomic(os.path.join(brand.documents_dir(self.home), "Proposals", p["id"] + ".json"),
+                               pr.file_text(p))
+
+    def _t_propose(self, kind, change, why, scope="project"):
+        from .settings import now_iso
+
+        if len(self.proposals) >= pr.MAX_PROPOSALS:
+            raise pr.ProposalError(f"There are already {pr.MAX_PROPOSALS} proposals")
+        if not isinstance(why, str) or not why.strip():
+            raise pr.ProposalError("Say why, in a sentence or two")
+        check, before, after = self._check_change(kind, change, scope)
+        p = {"schema": pr.PROPOSAL_SCHEMA, "id": pr.next_id(self.proposals), "kind": kind, "scope": scope,
+             "change": change, "why": why.strip()[:pr.MAX_WHY], "proposed_by": "Claude", "proposed_at": now_iso(),
+             "status": "open", "check": check, "before": before, "after": after, "edited": False,
+             "decided_by": None, "decided_at": None, "reason": None}
+        self.proposals.append(p)
+        self._keep_proposal(p)
+        self._proposal = p
+        if check["ok"]:
+            return (f"Proposed {p['id']} ({kind}). {check['message']}. The designer sees a card with Accept, Edit "
+                    "and Reject; nothing changes until they accept. Don't make the change yourself.")
+        return (f"Proposed {p['id']} ({kind}), but its check fails: {check['message']}. It can't be accepted; "
+                "propose again with a fix.")
+
+    def _t_list_proposals(self):
+        if not self.proposals:
+            return "There are no proposals yet."
+        return "Proposals:\n" + "\n".join("- " + pr.summary(p) for p in self.proposals)
+
+    def accept_proposal(self, pid, accepted_by: str = "designer", change=None) -> dict:
+        """Make the proposed change (or the designer's edit of it). Raises KeyError or ProposalError."""
+        from .settings import now_iso
+
+        with self._lock:
+            p = self.proposal(pid)
+            if p["status"] != "open":
+                raise pr.ProposalError(f"{pid} is already {p['status']}")
+            edited = change is not None and change != p["change"]
+            if edited:
+                check, before, after = self._check_change(p["kind"], change, p["scope"])
+            else:
+                change, check, before, after = p["change"], p["check"], p["before"], p["after"]
+            if not check["ok"]:
+                raise pr.ProposalError(f"{pid} can't be accepted: {check['message']}")
+            who = (accepted_by or "designer").strip()[:80]
+            kind, scope = p["kind"], p["scope"]
+            try:
+                if kind == "formula":
+                    self.formulas.save_formula(change, scope=scope, set_by=who)
+                    if self.last_estimate is not None:
+                        self._settings_changed()
+                elif kind == "view":
+                    self.views.save(change, scope=scope, set_by=who)
+                elif kind == "setting":
+                    self.settings.set(change["key"], change.get("value"), scope=scope, set_by=who,
+                                      definition=change.get("definition"))
+                elif kind == "workflow":
+                    self.workflows.save(change, make_active=False, set_by=who)
+                elif kind == "operation":
+                    self.operations.save_operation(change, scope=scope, set_by=who)
+                else:
+                    r = self.run_tool(change["tool"], change.get("input") or {})
+                    if r.is_error:
+                        raise pr.ProposalError(r.text)
+            except (ToolInputError, *INPUT_ERRORS) as exc:
+                raise pr.ProposalError(f"{pid} can't be accepted: {exc}") from None
+            p.update(status="accepted", decided_by=who, decided_at=now_iso(), edited=edited)
+            if edited:
+                p.update(change=change, check=check, before=before, after=after)
+            self._keep_proposal(p)
+            self._log_step("accept_proposal", True, f"{who} accepted {pid}")
+            self._bump()
+            return p
+
+    def reject_proposal(self, pid, reason: str = "", rejected_by: str = "designer") -> dict:
+        from .settings import now_iso
+
+        with self._lock:
+            p = self.proposal(pid)
+            if p["status"] != "open":
+                raise pr.ProposalError(f"{pid} is already {p['status']}")
+            p.update(status="rejected", decided_by=(rejected_by or "designer").strip()[:80], decided_at=now_iso(),
+                     reason=str(reason or "").strip()[:pr.MAX_WHY] or None)
+            self._keep_proposal(p)
+            self._log_step("reject_proposal", True, f"{p['decided_by']} rejected {pid}")
+            self._bump()
+            return p
+
+    @staticmethod
+    def _read_proposals(directory: str) -> List[dict]:
+        out = []
+        d = os.path.join(directory, pr.PROPOSALS_DIR)
+        for fname in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            rel = f"{pr.PROPOSALS_DIR}/{fname}"
+            if not fname.endswith(".json") or len(out) >= pr.MAX_PROPOSALS:
+                continue
+            try:
+                p = pr.read(proj._read_text(os.path.join(directory, rel), proj.MAX_MANIFEST_BYTES, rel), rel)
+            except ProjectError:
+                p = None
+            if p is not None:
+                out.append(p)
+        return out
+
     def _t_list_concepts(self):
         if not self.concepts:
             return "There are no concepts yet: the project has one design. new_concept starts concept B."
@@ -2603,6 +2805,8 @@ class DesignSession:
             files[json_path] = v["text"]
             files[csv_path] = qv.invoice_csv(v["record"])
             files[qv.invoice_pdf_path(v["record"])] = qv.invoice_pdf(v["record"])
+        for p in self.proposals:
+            files[pr.rel_path(p["id"])] = pr.file_text(p)
         if self.brief:
             files[bf.BRIEF_FILE] = bf.file_text(self.brief)
             files[bf.BRIEF_MD] = bf.markdown(name, self.brief, self.brief_checks(),
@@ -2728,6 +2932,7 @@ class DesignSession:
             scratch.settings.concept_data = _clean_file(m.get("concept_settings"))
         rel = self._rebuild_design(scratch, directory, m)
         scratch.pitches = self._read_pitches(directory, m.get("pitches"))
+        scratch.proposals = self._read_proposals(directory)
         scratch.concepts = concepts
         scratch.active_concept = m["concepts"]["active"] if concepts else None
         chat = proj.read_chat(directory)
@@ -2736,7 +2941,7 @@ class DesignSession:
                          "board_thickness", "nested", "last_estimate", "last_quote", "recipe", "overrides",
                          "generated", "scene_objects", "active", "scene_doc", "brief", "quote_versions", "invoices",
                          "joint_counts", "cut_edges", "applied_ops", "concepts", "active_concept",
-                         "last_structure", "pitches"):
+                         "last_structure", "pitches", "proposals"):
                 setattr(self, attr, getattr(scratch, attr))
             self.notes, self.notices = [], []
             self.settings.project_data = scratch.settings.project_data

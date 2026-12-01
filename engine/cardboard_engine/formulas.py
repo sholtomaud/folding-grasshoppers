@@ -780,9 +780,8 @@ class FormulaStore:
         return json.dumps({"schema": FORMULAS_SCHEMA, "formulas": self.project_formulas}, indent=2,
                           ensure_ascii=False) + "\n"
 
-    def save_formula(self, raw, *, scope: str = "project", set_by: str = "") -> dict:
-        from . import history
-        from .project import _write_atomic
+    def check_formula(self, raw, set_by: str = "") -> dict:
+        """The clean formula ``raw`` would save as, with its worked example checked. Raises FormulaError."""
         from .settings import now_iso
 
         units = self._units_for(raw)
@@ -794,6 +793,13 @@ class FormulaStore:
                              known - {raw.get("key") if isinstance(raw, dict) else None})
         trial = [x for x in self.all() if x["key"] != f["key"]] + [f]
         _order(trial)  # no cycles
+        return f
+
+    def save_formula(self, raw, *, scope: str = "project", set_by: str = "") -> dict:
+        from . import history
+        from .project import _write_atomic
+
+        f = self.check_formula(raw, set_by)
         if scope == "all":
             data = _read_json(self.defaults_path)
             current = [x for x in (data.get("formulas", []) if isinstance(data, dict) else [])
