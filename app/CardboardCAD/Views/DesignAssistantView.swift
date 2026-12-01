@@ -272,6 +272,8 @@ struct ChatRow: View {
                 .foregroundStyle(.secondary)
         case .form(let form):
             InputFormCard(itemID: item.id, form: form, assistant: assistant)
+        case .proposal(let proposal):
+            ProposalCard(itemID: item.id, proposal: proposal, assistant: assistant)
         }
     }
 

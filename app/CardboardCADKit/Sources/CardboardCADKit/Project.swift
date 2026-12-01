@@ -75,6 +75,9 @@ extension DesignAssistant {
             case .form(let form):
                 return ["kind": "notice", "text": .string("Form: " + (form.question.isEmpty
                     ? form.fields.map(\.label).joined(separator: ", ") : form.question))]
+            // A proposal is kept in the project's proposals/ folder: the chat keeps a note of it.
+            case .proposal(let p):
+                return ["kind": "notice", "text": .string("Proposal \(p.id): \(p.title), \(p.status)")]
             case .tool(let name, let isError):
                 return ["kind": "tool", "tool": .string(name), "is_error": .bool(isError), "text": .string(item.text)]
             }

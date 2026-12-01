@@ -393,6 +393,15 @@ version, so nothing is lost. The versions sit beside each file in a hidden
 `.history` folder (`views/.history/project.json/`, `.history/formulas.json/`
 in a project folder).
 
+**Proposals.** When the assistant thinks something should change (a new
+formula, a tab, a setting, a workflow step, or "7 ribs instead of 5"), it
+proposes it as a card in the chat: what changes, why, and the engine's check
+(a formula's worked example must pass). **Accept** makes the change,
+**Edit** lets you change it first, and **Reject** asks why, so it doesn't
+propose the same thing again. Nothing changes until you accept. Every
+proposal, accepted or rejected, is kept in the project's `proposals/`
+folder.
+
 **Diagnostics.** The **Diagnostics** tab lists what Grasshopper (LiveDesign
 and its listener's On switch, SendToFoldTheory), the engine's tools and the
 checks on forms, views and formulas reported, newest first. Filter by

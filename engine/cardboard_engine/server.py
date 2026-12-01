@@ -311,7 +311,36 @@ def _register_design(app: Flask) -> DesignSession:
                    setup_changed=result.setup_changed)
         if result.form is not None:
             out["form"] = result.form
+        if result.proposal is not None:
+            out["proposal"] = result.proposal
         return jsonify(out)
+
+    # ---- proposals (#32) ----------------------------------------------------
+    @app.get("/api/proposals")
+    def proposals_list():
+        return jsonify(proposals=list(session.proposals))
+
+    def _decide(pid, fn):
+        try:
+            return jsonify(fn())
+        except KeyError:
+            return jsonify(error="not_found", message=f"There is no proposal {pid}"), 404
+        except ValueError as exc:
+            return jsonify(error="invalid_input", message=str(exc)), 422
+
+    @app.post("/api/proposals/<pid>/accept")
+    def proposals_accept(pid):
+        """{by, change?}: accept, or accept the designer's edit of the change."""
+        data = request.get_json(silent=True) or {}
+        return _decide(pid, lambda: session.accept_proposal(pid, accepted_by=str(data.get("by") or "designer"),
+                                                            change=data.get("change")))
+
+    @app.post("/api/proposals/<pid>/reject")
+    def proposals_reject(pid):
+        """{by, reason}"""
+        data = request.get_json(silent=True) or {}
+        return _decide(pid, lambda: session.reject_proposal(pid, reason=str(data.get("reason") or ""),
+                                                            rejected_by=str(data.get("by") or "designer")))
 
     # ---- settings, forms and the quote -----------------------------------
     @app.get("/api/settings")

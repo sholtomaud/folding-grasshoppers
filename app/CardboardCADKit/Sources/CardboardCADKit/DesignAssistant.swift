@@ -19,6 +19,8 @@ public final class DesignAssistant {
             case notice
             /// A form Claude asked for with request_inputs; the answer goes to the engine's settings.
             case form(InputForm)
+            /// A change Claude proposed (#32), with Accept, Edit and Reject.
+            case proposal(Proposal)
         }
 
         public let id: UUID
@@ -170,6 +172,9 @@ public final class DesignAssistant {
             if let form = output.form {
                 items.append(ChatItem(kind: .form(form), text: form.question))
             }
+            if let proposal = output.proposal {
+                items.append(ChatItem(kind: .proposal(proposal), text: proposal.why))
+            }
             if output.setupChanged {
                 setup = nil
                 onSetupChanged?()
@@ -216,6 +221,30 @@ public final class DesignAssistant {
         }
         await send(answer.message)
         return answer
+    }
+
+    /// The designer accepted (optionally with an edited change) or rejected a proposal. The engine
+    /// makes the change; the card then shows the decision and Claude is told. Returns an error to
+    /// show on the card, or nil on success.
+    @discardableResult
+    public func decide(itemID: UUID, proposal: Proposal, accept: Bool, reason: String = "",
+                       change: JSONValue? = nil, by: String) async -> String? {
+        guard !isBusy else { return "The assistant is busy; try again in a moment." }
+        guard let tools else { return "The engine is not running." }
+        let decided: Proposal
+        do {
+            decided = try await tools.decideProposal(id: proposal.id, accept: accept, by: by, reason: reason,
+                                                     change: change)
+        } catch EngineClientError.invalidInput(let message) {
+            return message
+        } catch {
+            return error.localizedDescription
+        }
+        if let i = items.firstIndex(where: { $0.id == itemID }) {
+            items[i] = ChatItem(kind: .proposal(decided), text: decided.why, id: itemID)
+        }
+        await send(decided.decisionMessage)
+        return nil
     }
 
     /// A line in the chat from the app itself (not sent to Claude).

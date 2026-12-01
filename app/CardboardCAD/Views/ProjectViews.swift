@@ -500,3 +500,127 @@ struct InputFormCard: View {
         }
     }
 }
+
+/// A change Claude proposed (#32): what changes, why and the engine's check, with Accept, Edit and
+/// Reject. Nothing changes until the designer accepts.
+struct ProposalCard: View {
+    let itemID: UUID
+    let proposal: Proposal
+    let assistant: DesignAssistant
+    @State private var editing = false
+    @State private var editText = ""
+    @State private var rejecting = false
+    @State private var reason = ""
+    @State private var error: String?
+    @State private var sending = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Proposal: \(proposal.title)", systemImage: "lightbulb")
+                    .font(.headline)
+                Spacer()
+                Text(proposal.id).font(.caption.monospaced()).foregroundStyle(.secondary)
+            }
+            Text(proposal.why)
+            Label(proposal.check.message, systemImage: proposal.check.ok ? "checkmark.circle" : "xmark.octagon")
+                .font(.caption)
+                .foregroundStyle(proposal.check.ok ? .green : .red)
+            if editing {
+                TextEditor(text: $editText)
+                    .font(.caption.monospaced())
+                    .frame(minHeight: 140)
+                    .border(.quaternary)
+            } else {
+                changeView
+            }
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+            if proposal.isOpen {
+                if rejecting {
+                    HStack {
+                        TextField("Why not? (kept with the proposal)", text: $reason)
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit { decide(accept: false) }
+                        Button("Reject") { decide(accept: false) }
+                        Button("Cancel") { rejecting = false }
+                    }
+                } else {
+                    HStack {
+                        Spacer()
+                        Button("Reject") { rejecting = true }
+                        if editing {
+                            Button("Cancel") { editing = false }
+                            Button("Accept Edited") { acceptEdited() }
+                                .buttonStyle(.borderedProminent)
+                        } else {
+                            Button("Edit") {
+                                editText = Proposal.text(proposal.change)
+                                editing = true
+                            }
+                            Button("Accept") { decide(accept: true) }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(!proposal.canAccept)
+                        }
+                    }
+                    .disabled(sending || assistant.isBusy)
+                }
+            } else {
+                Text(decisionText).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder private var changeView: some View {
+        let before = Proposal.text(proposal.before), after = Proposal.text(proposal.after ?? proposal.change)
+        if before.isEmpty {
+            Text(after).font(.caption.monospaced()).textSelection(.enabled).lineLimit(12)
+        } else {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading) {
+                    Text("Now").font(.caption.bold())
+                    Text(before).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(12)
+                }
+                VStack(alignment: .leading) {
+                    Text("Proposed").font(.caption.bold())
+                    Text(after).font(.caption.monospaced()).lineLimit(12)
+                }
+            }
+            .textSelection(.enabled)
+        }
+    }
+
+    private var decisionText: String {
+        let who = proposal.decidedBy.map { " by \($0)" } ?? ""
+        if proposal.status == "rejected" {
+            return "Rejected\(who)" + ((proposal.reason ?? "").isEmpty ? "" : ": \(proposal.reason!)")
+        }
+        return "Accepted\(who)" + (proposal.edited ? " with edits" : "")
+    }
+
+    private func acceptEdited() {
+        guard let change = Proposal.parse(editText) else {
+            error = "That is not valid JSON."
+            return
+        }
+        decide(accept: true, change: change)
+    }
+
+    private func decide(accept: Bool, change: JSONValue? = nil) {
+        guard !sending else { return }
+        sending = true
+        let reason = reason
+        Task {
+            error = await assistant.decide(itemID: itemID, proposal: proposal, accept: accept, reason: reason,
+                                           change: change, by: NSFullUserName())
+            sending = false
+            if error == nil {
+                editing = false
+                rejecting = false
+            }
+        }
+    }
+}

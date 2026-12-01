@@ -221,13 +221,17 @@ public struct DesignToolOutput: Codable, Equatable, Sendable {
     public var setupChanged: Bool
     /// request_inputs: the form to show in the chat.
     public var form: InputForm?
+    /// propose: the proposal to show as a card with Accept, Edit and Reject.
+    public var proposal: Proposal?
 
-    public init(content: String, isError: Bool, version: Int, setupChanged: Bool = false, form: InputForm? = nil) {
+    public init(content: String, isError: Bool, version: Int, setupChanged: Bool = false, form: InputForm? = nil,
+                proposal: Proposal? = nil) {
         self.content = content
         self.isError = isError
         self.version = version
         self.setupChanged = setupChanged
         self.form = form
+        self.proposal = proposal
     }
 
     enum CodingKeys: String, CodingKey {
@@ -236,6 +240,7 @@ public struct DesignToolOutput: Codable, Equatable, Sendable {
         case version
         case setupChanged = "setup_changed"
         case form
+        case proposal
     }
 
     public init(from decoder: Decoder) throws {
@@ -245,6 +250,7 @@ public struct DesignToolOutput: Codable, Equatable, Sendable {
         version = try c.decode(Int.self, forKey: .version)
         setupChanged = try c.decodeIfPresent(Bool.self, forKey: .setupChanged) ?? false
         form = try c.decodeIfPresent(InputForm.self, forKey: .form)
+        proposal = try? c.decodeIfPresent(Proposal.self, forKey: .proposal)
     }
 }
 
@@ -258,9 +264,17 @@ public protocol DesignToolRunner: AnyObject {
         -> FormSubmission
     /// Rhino edits the assistant has not been told about yet. Each is returned once.
     func pendingDesignNotes() async throws -> [String]
+    /// Accept (optionally with the designer's edited change) or reject a proposal (#32).
+    func decideProposal(id: String, accept: Bool, by: String, reason: String, change: JSONValue?) async throws
+        -> Proposal
 }
 
 public extension DesignToolRunner {
+    func decideProposal(id: String, accept: Bool, by: String, reason: String, change: JSONValue?) async throws
+        -> Proposal {
+        throw EngineClientError.httpStatus(404)
+    }
+
     func submitInputForm(id: String, values: [String: String], scope: String, setBy: String) async throws
         -> FormSubmission {
         throw EngineClientError.httpStatus(404)
@@ -317,6 +331,19 @@ extension EngineClient: DesignToolRunner {
     public func pendingDesignNotes() async throws -> [String] {
         let out: DesignNotes = try await get("/api/design/notes", timeout: 5)
         return out.notes
+    }
+
+    public func decideProposal(id: String, accept: Bool, by: String, reason: String, change: JSONValue?) async throws
+        -> Proposal {
+        let safeID = id.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "P-0123456789")) ?? id
+        var body: [String: JSONValue] = ["by": .string(by)]
+        if accept {
+            if let change { body["change"] = change }
+        } else {
+            body["reason"] = .string(reason)
+        }
+        return try await postJSON("/api/proposals/\(safeID)/\(accept ? "accept" : "reject")", body: .object(body),
+                                  timeout: Self.designToolTimeout)
     }
 
     public func resetDesign() async throws {
