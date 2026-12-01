@@ -781,6 +781,7 @@ class FormulaStore:
                           ensure_ascii=False) + "\n"
 
     def save_formula(self, raw, *, scope: str = "project", set_by: str = "") -> dict:
+        from . import history
         from .project import _write_atomic
         from .settings import now_iso
 
@@ -799,11 +800,13 @@ class FormulaStore:
                        if isinstance(x, dict) and x.get("key") != f["key"]]
             _write_atomic(self.defaults_path, json.dumps({"schema": FORMULAS_SCHEMA, "formulas": current + [f]},
                                                          indent=2, ensure_ascii=False) + "\n")
+            history.record_file(self.defaults_path, f["set_by"])
         elif scope == "project":
             self.project_formulas = [x for x in self.project_formulas if x["key"] != f["key"]] + [f]
             folder = self._project_folder()
             if folder:
                 _write_atomic(os.path.join(folder, FORMULAS_FILE), self.project_file_text())
+                history.record_file(os.path.join(folder, FORMULAS_FILE), f["set_by"])
         else:
             raise FormulaError("scope must be project or all")
         return f

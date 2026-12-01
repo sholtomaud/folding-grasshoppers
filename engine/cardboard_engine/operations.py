@@ -830,6 +830,7 @@ class OperationStore:
         return file_text(self.project_operations)
 
     def save_operation(self, raw, *, scope: str = "project", set_by: str = "") -> dict:
+        from . import history
         from .project import _write_atomic
         from .settings import now_iso
 
@@ -846,11 +847,13 @@ class OperationStore:
             if len(current) >= MAX_OPERATIONS:
                 raise OperationError(f"There are already {MAX_OPERATIONS} saved operations")
             _write_atomic(self.defaults_path, file_text(current + [op]))
+            history.record_file(self.defaults_path, op["set_by"])
         else:
             self.project_operations = [x for x in self.project_operations if x["key"] != op["key"]] + [op]
             folder = self._project_folder()
             if folder:
                 _write_atomic(os.path.join(folder, OPERATIONS_FILE), self.project_file_text())
+                history.record_file(os.path.join(folder, OPERATIONS_FILE), op["set_by"])
         return op
 
 

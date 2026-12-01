@@ -368,7 +368,11 @@ class ViewStore:
         self._push_history(directory, view["id"], _read_bytes(path))
         from .project import _write_atomic
 
-        _write_atomic(path, json.dumps(view, indent=2, ensure_ascii=False) + "\n")
+        from . import history
+
+        text = json.dumps(view, indent=2, ensure_ascii=False) + "\n"
+        _write_atomic(path, text)
+        history.record(path, text, set_by)
         return {**view, "source": "project" if scope == "project" else "default", "set_by": set_by}
 
     def _history_dir(self, directory: str, view_id: str) -> str:
@@ -414,4 +418,7 @@ class ViewStore:
                 fh.write(old)
             os.replace(tmp, path)
         os.remove(last)
+        from . import history
+
+        history.record_file(path, "designer", "undo")
         return {"id": view_id, "restored": not last.endswith(".absent")}

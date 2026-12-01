@@ -272,9 +272,12 @@ class WorkflowStore:
                 return wf
         return None
 
-    def save(self, raw, make_active: bool = True) -> dict:
+    def save(self, raw, make_active: bool = True, set_by: str = "") -> dict:
+        from . import history
+
         wf = self.validate(raw)
         _write_atomic(self._path(wf["name"]), json.dumps(wf, indent=2, ensure_ascii=False) + "\n")
+        history.record_file(self._path(wf["name"]), set_by)
         if make_active:
             self.set_settings(active=wf["name"])
         return wf
