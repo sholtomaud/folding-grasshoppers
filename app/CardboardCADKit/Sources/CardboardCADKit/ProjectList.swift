@@ -42,7 +42,7 @@ public struct ProjectSummary: Codable, Equatable, Sendable, Identifiable {
             if i > 0 && (whole.count - i) % 3 == 0 { grouped.append(",") }
             grouped.append(ch)
         }
-        let text = (total < 0 ? "-" : "") + grouped + plain.drop(while: { $0 != "." })
+        let text = (total < 0 ? "-" : "") + grouped + String(plain.drop(while: { $0 != "." }))
         return text + (currency.map { " " + $0 } ?? "")
     }
 }

@@ -453,7 +453,7 @@ struct ProjectsWindow: View {
                 TableColumn("Status", value: \.status)
                 TableColumn("Client") { Text($0.client ?? "") }
                 TableColumn("Quote") { Text($0.totalText).monospacedDigit() }
-                TableColumn("Saved") { Text(($0.savedAt ?? "").replacingOccurrences(of: "T", with: " ").prefix(16)) }
+                TableColumn("Saved") { Text(String(($0.savedAt ?? "").replacingOccurrences(of: "T", with: " ").prefix(16))) }
             }
             .contextMenu(forSelectionType: ProjectSummary.ID.self) { _ in } primaryAction: { ids in
                 if let id = ids.first { selection = id; openSelected() }
