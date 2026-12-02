@@ -561,6 +561,14 @@ longer exist. Anything else you put in the folder (sketches, logos, notes)
 is left alone. The folder is ordinary files, so it can live in a Google Drive
 or OneDrive folder inside your home folder, or be zipped and emailed.
 
+**The project list.** **File > Projects** (⇧⌘O) lists every saved project
+with its status, client and quote total, and filters by status. Double-click
+a project to open it. The project folders are the only record: the list is
+an index the engine builds from their files, and it picks up a file changed
+by hand or by a sync within a second. It lives in
+`~/Library/Application Support/Fold Theory/project-index.json`, and you can
+delete it at any time. It is rebuilt the same.
+
 ### Keep projects in Google Drive, OneDrive or iCloud Drive
 
 **Settings (⌘,) > Locations > Projects > Choose…** sets the folder that new

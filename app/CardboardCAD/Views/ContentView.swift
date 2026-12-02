@@ -421,3 +421,69 @@ struct CutEstimateSections: View {
         }
     }
 }
+
+// MARK: - Projects window (#36)
+
+
+/// File > Projects (#36): every saved project with its status, client and quote total, read from the
+/// engine's index of the project folders and refreshed every second while the window is open, so a
+/// file changed by hand or by a sync shows at once. Opening a project goes through the project files.
+struct ProjectsWindow: View {
+    static let windowID = "projects"
+    let engine: EngineManager
+    let projects: ProjectController
+    @State private var browser = ProjectBrowser()
+    @State private var selection: ProjectSummary.ID?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Picker("Status", selection: $browser.status) {
+                    Text("All").tag(String?.none)
+                    ForEach(browser.statuses, id: \.self) { Text($0).tag(String?.some($0)) }
+                }
+                .frame(maxWidth: 260)
+                Spacer()
+                Button("Open") { openSelected() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(selection == nil || projects.isWorking)
+            }
+            Table(browser.projects, selection: $selection) {
+                TableColumn("Project", value: \.name)
+                TableColumn("Status", value: \.status)
+                TableColumn("Client") { Text($0.client ?? "") }
+                TableColumn("Quote") { Text($0.totalText).monospacedDigit() }
+                TableColumn("Saved") { Text(($0.savedAt ?? "").replacingOccurrences(of: "T", with: " ").prefix(16)) }
+            }
+            .contextMenu(forSelectionType: ProjectSummary.ID.self) { _ in } primaryAction: { ids in
+                if let id = ids.first { selection = id; openSelected() }
+            }
+            if let error = browser.error {
+                Text(error).font(.caption).foregroundStyle(.red)
+            } else if browser.projects.isEmpty {
+                Text(browser.status == nil ? "No saved projects yet." : "No projects at \(browser.status!).")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(minWidth: 640, minHeight: 360)
+        .task(id: runningPort) {
+            browser.attach(client: runningPort.map { EngineClient(port: $0) })
+            while !Task.isCancelled {
+                await browser.refresh()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        .onChange(of: browser.status) { Task { await browser.refresh() } }
+    }
+
+    private var runningPort: Int? {
+        if case .running(let port) = engine.state { return port }
+        return nil
+    }
+
+    private func openSelected() {
+        guard let id = selection, let p = browser.projects.first(where: { $0.id == id }) else { return }
+        Task { await projects.open(folder: p.folder) }
+    }
+}
