@@ -183,6 +183,11 @@ struct CardboardCADApp: App {
             }
         }
 
+        Window("Projects", id: ProjectsWindow.windowID) {
+            ProjectsWindow(engine: delegate.engine, projects: delegate.projects)
+        }
+        .defaultSize(width: 760, height: 480)
+
         Window("Manual Tools", id: ManualToolsView.windowID) {
             ManualToolsView(engine: delegate.engine)
         }
@@ -255,9 +260,14 @@ struct DesignCommands: Commands {
 struct ProjectCommands: Commands {
     let projects: ProjectController
     let assistant: DesignAssistant
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
+            Button("Projects") {
+                openWindow(id: ProjectsWindow.windowID)
+            }
+            .keyboardShortcut("o", modifiers: [.command, .shift])
             Button("Open Project…") {
                 Task { await ProjectPanels.open(projects) }
             }

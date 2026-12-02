@@ -770,6 +770,11 @@ class DesignSession:
                                      self.field_units)
         self.operations = ops.OperationStore(home, lambda: self.project["folder"] if self.project else None)
         self.jobs = jf.JobStore(home, lambda: _TOOLS_BY_NAME.keys())
+        from .project_index import ProjectIndex
+
+        self.project_index = ProjectIndex(
+            lambda: os.path.dirname(proj.locations_file(self.home, self.data_dir)),
+            lambda: self.locations()["projects"])
         self.job = jf.new_state(self.jobs.all()[0])  # the job workflow and its ticks (#33)
         self.views = ViewStore(home, lambda: self.project["folder"] if self.project else None,
                                self.view_catalog, self.binding_data, self._view_rejected)
@@ -2117,26 +2122,8 @@ class DesignSession:
             return self.job_status()
 
     def list_projects(self, status=None) -> List[dict]:
-        """Saved projects in the projects location, with their status, optionally only one status."""
-        root = self.locations()["projects"]
-        out = []
-        try:
-            names = sorted(os.listdir(root))
-        except OSError:
-            names = []
-        for n in names[:2000]:
-            folder = os.path.join(root, n)
-            if not os.path.isfile(os.path.join(folder, proj.MANIFEST)):
-                continue
-            try:
-                m = proj.read_manifest(folder)
-            except ProjectError:
-                continue
-            row = {"name": m.get("name") or n, "folder": folder, "status": m.get("status") or "Lead",
-                   "saved_at": m.get("saved_at")}
-            if status is None or str(status).strip().lower() == row["status"].lower():
-                out.append(row)
-        return out
+        """Saved projects in the projects location, with status, client and total (#36: from the index)."""
+        return self.project_index.projects(status)
 
     def _t_job_status(self):
         return jf.status_text(self.job_status())
