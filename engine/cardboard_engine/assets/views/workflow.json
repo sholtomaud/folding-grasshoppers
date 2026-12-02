@@ -1,0 +1,32 @@
+{
+  "schema": "cardboardcad.view/1",
+  "id": "workflow",
+  "title": "Workflow",
+  "description": "The job from Lead to Paid: what is done, by whom and when, what is next, and why a gate is blocked.",
+  "blocks": [
+    {
+      "type": "section",
+      "title": "Status",
+      "blocks": [
+        {"type": "field", "bind": "job.status", "label": "Stage reached"},
+        {"type": "field", "bind": "job.next", "label": "Next stage"}
+      ]
+    },
+    {
+      "type": "section",
+      "title": "Steps",
+      "blocks": [
+        {"type": "checklist", "bind": "job.steps"},
+        {"type": "text", "style": "caption", "text": "Tick a manual step when it has happened; your name and the time are kept. Claude's steps tick themselves when it does them, and gates pass by themselves when their check passes. Tell Claude \"the client approved by email\" and it ticks that step for you."}
+      ]
+    },
+    {
+      "type": "section",
+      "title": "Who did what",
+      "collapsed": true,
+      "blocks": [
+        {"type": "table", "bind": "job.steps", "columns": ["stage", "title", "kind", "state", "by", "at", "message"]}
+      ]
+    }
+  ]
+}

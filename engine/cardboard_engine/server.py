@@ -315,6 +315,27 @@ def _register_design(app: Flask) -> DesignSession:
             out["proposal"] = result.proposal
         return jsonify(out)
 
+    # ---- job workflow, status and the project list (#33) -------------------
+    @app.get("/api/job")
+    def job_get():
+        return jsonify(session.job_status())
+
+    @app.post("/api/job/tick")
+    def job_tick():
+        """{step, by, done (default true), note}"""
+        data = request.get_json(silent=True) or {}
+        try:
+            return jsonify(session.tick_step(data.get("step"), by=str(data.get("by") or "designer"),
+                                             done=data.get("done", True) is not False,
+                                             note=str(data.get("note") or "")))
+        except ValueError as exc:
+            return jsonify(error="invalid_input", message=str(exc)), 422
+
+    @app.get("/api/projects")
+    def projects_list():
+        """?status=Approved: the saved projects, optionally with one status."""
+        return jsonify(projects=session.list_projects(status=request.args.get("status") or None))
+
     # ---- proposals (#32) ----------------------------------------------------
     @app.get("/api/proposals")
     def proposals_list():

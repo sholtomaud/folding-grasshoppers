@@ -402,6 +402,24 @@ propose the same thing again. Nothing changes until you accept. Every
 proposal, accepted or rejected, is kept in the project's `proposals/`
 folder.
 
+**Job status.** Each project follows a job workflow from **Lead** through
+Brief, Concepts, Pitched, Approved, Production files, Cut, Assembled,
+Delivered and Invoiced to **Paid**. A stage is reached when its steps are
+done: the assistant's steps (write the brief, freeze the concepts, make the
+pitch, the cut files, the invoice) tick themselves when it does them, you
+tick the manual ones ("Client approved", "Board ordered"), and gates check
+themselves ("Production files" waits until every brief check passes and a
+quote has been issued, and says which check fails). The last stage reached is
+the project's status, saved in `job.json` and in `project.json`. Ask the
+assistant "where is this job at?", or tell it "the client approved by email"
+and it ticks that step. To change the stages, ask it to propose a new job
+workflow.
+
+The **Workflow** tab shows every step of the job: done (with who did it and
+when), next, and later. Tick a manual step in place and your name and the
+time are kept. A blocked gate says why in plain words, for example "Brief
+check failed: Height: …".
+
 **Diagnostics.** The **Diagnostics** tab lists what Grasshopper (LiveDesign
 and its listener's On switch, SendToFoldTheory), the engine's tools and the
 checks on forms, views and formulas reported, newest first. Filter by
